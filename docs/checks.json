@@ -1,1 +1,170 @@
-{"for_data_date": "2026-11-27", "runs": []}
+{
+ "for_data_date": "2026-11-27",
+ "runs": [
+  {
+   "time": "10:55",
+   "slot": "預警",
+   "results": [
+    {
+     "code": "2412",
+     "name": "中華電",
+     "side": "long",
+     "title": "突破盤整上頸線",
+     "trigger": 171.0,
+     "price": 166.5,
+     "status": "未到",
+     "miss": [
+      "今天漲 0.6%，要漲 2% 以上",
+      "目前收黑K（要收紅K）",
+      "上影線太長（衝上去又被賣下來）",
+      "量能不夠（預估 44,907 張，要昨天的 1.3 倍 60,450 張）"
+     ],
+     "proj_vol": 44907,
+     "stop": 170.5,
+     "stop_method": "突破點",
+     "note": "",
+     "term": "逆大盤短多"
+    },
+    {
+     "code": "2354",
+     "name": "鴻準",
+     "side": "short",
+     "title": "反彈後跌破紅K低點",
+     "trigger": 45.15,
+     "price": 46.8,
+     "status": "未到",
+     "miss": [
+      "今天漲 1.1%，要跌 2% 以上"
+     ],
+     "proj_vol": 3173,
+     "stop": 46.95,
+     "stop_method": "反彈高點",
+     "note": "KD 還沒轉弱",
+     "term": "4 線空排，可做長線"
+    },
+    {
+     "code": "1227",
+     "name": "佳格",
+     "side": "short",
+     "title": "跌破橫盤／一字底",
+     "trigger": 23.05,
+     "price": 23.55,
+     "status": "未到",
+     "miss": [
+      "今天漲 0.0%，要跌 2% 以上"
+     ],
+     "proj_vol": 525,
+     "stop": 23.1,
+     "stop_method": "跌破點",
+     "note": "KD 還沒轉弱",
+     "term": "4 線空排，可做長線"
+    },
+    {
+     "code": "3049",
+     "name": "精金",
+     "side": "short",
+     "title": "反彈後跌破紅K低點",
+     "trigger": 9.89,
+     "price": 10.6,
+     "status": "未到",
+     "miss": [
+      "今天漲 5.0%，要跌 2% 以上",
+      "目前收紅K（要收黑K）"
+     ],
+     "proj_vol": 4240,
+     "stop": 10.35,
+     "stop_method": "反彈高點",
+     "note": "KD 還沒轉弱",
+     "term": "4 線空排，可做長線"
+    },
+    {
+     "code": "8016",
+     "name": "矽創",
+     "side": "short",
+     "title": "反彈後跌破紅K低點",
+     "trigger": 229.0,
+     "price": 242.0,
+     "status": "未到",
+     "miss": [
+      "今天漲 0.6%，要跌 2% 以上",
+      "下影線太長（跌下去又被買回來）"
+     ],
+     "proj_vol": 640,
+     "stop": 241.0,
+     "stop_method": "反彈高點",
+     "note": "KD 還沒轉弱",
+     "term": "4 線空排，可做長線"
+    },
+    {
+     "code": "1909",
+     "name": "榮成",
+     "side": "short",
+     "title": "反彈後跌破紅K低點",
+     "trigger": 8.05,
+     "price": 8.22,
+     "status": "未到",
+     "miss": [
+      "今天漲 0.0%，要跌 2% 以上",
+      "目前收紅K（要收黑K）"
+     ],
+     "proj_vol": 1843,
+     "stop": 8.24,
+     "stop_method": "反彈高點",
+     "note": "KD 還沒轉弱",
+     "term": "4 線空排，可做長線"
+    },
+    {
+     "code": "1905",
+     "name": "華紙",
+     "side": "short",
+     "title": "跌破盤整下頸線",
+     "trigger": 9.68,
+     "price": 10.1,
+     "status": "未到",
+     "miss": [
+      "今天漲 0.0%，要跌 2% 以上"
+     ],
+     "proj_vol": 771,
+     "stop": 9.69,
+     "stop_method": "跌破點",
+     "note": "KD 還沒轉弱",
+     "term": "4 線空排，可做長線"
+    },
+    {
+     "code": "9910",
+     "name": "豐泰",
+     "side": "short",
+     "title": "反彈後跌破紅K低點",
+     "trigger": 53.5,
+     "price": 54.9,
+     "status": "未到",
+     "miss": [
+      "今天跌 0.9%，要跌 2% 以上"
+     ],
+     "proj_vol": 1244,
+     "stop": 55.4,
+     "stop_method": "反彈高點",
+     "note": "KD 還沒轉弱",
+     "term": "4 線空排，可做長線"
+    },
+    {
+     "code": "9941",
+     "name": "裕融",
+     "side": "short",
+     "title": "跌破盤整下頸線",
+     "trigger": 66.7,
+     "price": 67.9,
+     "status": "未到",
+     "miss": [
+      "今天跌 1.3%，要跌 2% 以上"
+     ],
+     "proj_vol": 1357,
+     "stop": 66.8,
+     "stop_method": "跌破點",
+     "note": "",
+     "term": "4 線空排，可做長線"
+    }
+   ]
+  }
+ ]
+}
