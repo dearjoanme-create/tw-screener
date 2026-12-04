@@ -15,6 +15,7 @@ import sys
 import time
 from zoneinfo import ZoneInfo
 
+import pandas as pd
 import requests
 
 import config as C
@@ -38,8 +39,12 @@ def _f(s):
         return None
 
 
-def fetch_quotes(stocks):
-    """stocks: [(code, market)] → {code: quote}"""
+MIS_TRIES = 4             # 證交所連線被切斷時，最多重試幾次
+MIS_WAIT = (3, 8, 15)     # 每次重試前等幾秒
+
+
+def _fetch_mis_once(stocks):
+    """向證交所 MIS 抓一次即時報價。連線失敗直接丟出例外。"""
     s = requests.Session()
     s.headers.update(HEADERS)
     s.get("https://mis.twse.com.tw/stock/index.jsp", timeout=20)  # 先拿 cookie
@@ -63,6 +68,74 @@ def fetch_quotes(stocks):
             }
         time.sleep(1)
     return out
+
+
+def _yahoo_symbol(code, market):
+    if code == "t00":
+        return "^TWII"
+    return f"{code}.TWO" if market == "otc" else f"{code}.TW"
+
+
+def _fetch_yahoo(stocks):
+    """備援：用 Yahoo 的 1 分鐘 K 拼出今天的開高低收量。報價可能延遲幾分鐘。"""
+    import yfinance as yf
+
+    sym = {_yahoo_symbol(c, m): c for c, m in stocks}
+    raw = yf.download(list(sym), period="5d", interval="1m", group_by="ticker",
+                      auto_adjust=False, prepost=False, threads=True, progress=False)
+    if raw is None or raw.empty:
+        return {}
+    out = {}
+    for t, code in sym.items():
+        try:
+            sub = raw[t] if isinstance(raw.columns, pd.MultiIndex) else raw
+        except KeyError:
+            continue
+        sub = sub.dropna(subset=["Close"])
+        if sub.empty:
+            continue
+        idx = sub.index.tz_convert(TW) if sub.index.tz is not None else sub.index.tz_localize(TW)
+        sub = sub.set_axis(idx)
+        last_day = idx[-1].date()
+        today, before = sub[idx.date == last_day], sub[idx.date < last_day]
+        out[code] = {
+            "price": float(today["Close"].iloc[-1]),
+            "open": float(today["Open"].iloc[0]),
+            "high": float(today["High"].max()),
+            "low": float(today["Low"].min()),
+            "prev": float(before["Close"].iloc[-1]) if len(before) else None,
+            "vol": float(today["Volume"].fillna(0).sum()) / 1000.0,  # 股 → 張
+            "date": last_day.strftime("%Y%m%d"),
+            "time": idx[-1].strftime("%H:%M:%S"),
+            "src": "yahoo",
+        }
+    return out
+
+
+def fetch_quotes(stocks):
+    """stocks: [(code, market)] → ({code: quote}, 來源)。
+    先試證交所（最多 MIS_TRIES 次），一直被切斷就改用 Yahoo。兩邊都失敗回傳 ({}, "")。"""
+    for n in range(1, MIS_TRIES + 1):
+        try:
+            got = _fetch_mis_once(stocks)
+            if got:
+                if n > 1:
+                    print(f"證交所報價：第 {n} 次才連上")
+                return got, "證交所"
+            print(f"證交所報價：第 {n} 次沒有回傳資料")
+        except Exception as e:  # noqa: BLE001
+            print(f"證交所報價：第 {n} 次失敗（{type(e).__name__}: {e}）")
+        if n < MIS_TRIES:
+            time.sleep(MIS_WAIT[min(n - 1, len(MIS_WAIT) - 1)])
+    print("證交所一直連不上，改用 Yahoo 報價")
+    try:
+        got = _fetch_yahoo(stocks)
+        if got:
+            return got, "Yahoo"
+        print("Yahoo 也沒有回傳資料")
+    except Exception as e:  # noqa: BLE001
+        print(f"Yahoo 報價也失敗（{type(e).__name__}: {e}）")
+    return {}, ""
 
 
 def slot_of(now):
@@ -217,7 +290,19 @@ def main():
     want.setdefault("t00", "tse")  # 加權指數，用來判斷今天有沒有開盤
     for h in held or []:
         want.setdefault(h["code"], h.get("market") or "tse")
-    quotes = fetch_quotes(list(want.items()))
+    quotes, src = fetch_quotes(list(want.items()))
+    if not quotes:
+        # 兩個報價來源都失敗：通知你一次（同一時段只通知一次），不記錄時段，讓備援排程還能再試
+        failed = checks.setdefault("failed", [])
+        print("::error::證交所和 Yahoo 都抓不到即時報價")
+        if slot not in failed:
+            failed.append(slot)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(checks, f, ensure_ascii=False, indent=1)
+            line_push.push(f"⚠️ {now:%m/%d %H:%M} 盤中{slot}失敗\n"
+                           "證交所和 Yahoo 都抓不到即時報價，這次沒有檢查結果。\n"
+                           "GitHub 的備援排程稍後會再試一次；如果沒收到，請自己看盤。", share=False)
+        sys.exit(1)
     today = now.strftime("%Y%m%d")
     if not any(q["date"] == today for q in quotes.values()):
         print("今天沒有開盤（假日或颱風假），跳過。")
@@ -281,6 +366,9 @@ def main():
     if items and not run["results"]:
         why = "抓不到即時報價，請到網頁或 GitHub Actions 看看"
     lines = message(now, slot, groups, len(run["results"]), why)
+    run["source"] = src
+    if lines and src == "Yahoo":
+        lines.insert(1, "ℹ️ 證交所連不上，這次用 Yahoo 報價（可能延遲幾分鐘），下單前請再看一下現價")
     if lines and held and not share:
         block = [f"\n📋 持股提醒（{len(held)} 檔）"] + (hold_lines() or ["都沒有碰到停損、停利條件，續抱"])
         lines[2:2] = block  # 放在結論下面

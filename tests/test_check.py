@@ -46,7 +46,7 @@ def run_at(d, hour, minute, force=False, held=None):
     sent = []
     fake_now = dt.datetime(2026, 11, 5, hour, minute, tzinfo=check.TW)
     with mock.patch.object(check, "DOCS", d), \
-         mock.patch.object(check, "fetch_quotes", return_value=quotes), \
+         mock.patch.object(check, "fetch_quotes", return_value=(quotes, "證交所")), \
          mock.patch.object(check.holdings, "fetch", return_value=held) as hf, \
          mock.patch.object(check.line_push, "push", side_effect=lambda t, share=False: sent.append(t) or shares.append(share) or True), \
          mock.patch.object(check.dt, "datetime", wraps=dt.datetime) as m, \
