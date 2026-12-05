@@ -165,6 +165,7 @@ def test_push_failure_still_saves():
              mock.patch.object(scan.data, "update_chips", return_value=pd.DataFrame(columns=data.CHIPS_COLS)), \
              mock.patch.object(scan.data, "update_industry", return_value={}), \
              mock.patch.object(scan.data, "update_margin_hist", return_value=None), \
+             mock.patch.object(scan.data, "update_exrights", return_value=pd.DataFrame(columns=data.EXRIGHTS_COLS)), \
              mock.patch.object(scan.config, "PUSH_EVENING", True), \
              mock.patch.dict(os.environ, {"LINE_CHANNEL_ACCESS_TOKEN": "x", "LINE_USER_ID": "U1"}), \
              mock.patch.object(line_push.requests, "post", return_value=fake), \
@@ -178,6 +179,60 @@ def test_push_failure_still_saves():
         print("LINE 失敗：資料照樣存檔、並標示失敗 OK")
 
 
+def test_save_precision_and_exrights():
+    # save() 不再用 %.4g 截斷高價股精度
+    with tempfile.TemporaryDirectory() as tmp:
+        rows = [[TODAY, "2330", "台積電", "tse", 1025.5, 1035.5, 1020.0, 1030.5, 12345.678]]
+        p = env(tmp)
+        run(p, lambda: data.save(data._frame(rows)))
+        loaded = run(p, data.load)
+        assert float(loaded["close"].iloc[0]) == 1030.5 and float(loaded["open"].iloc[0]) == 1025.5
+        assert abs(float(loaded["volume"].iloc[0]) - 12345.678) < 1e-6
+
+    # TWSE / TPEX 除權息解析（含 id_kind 精確找「權/息」）
+    fake_twse = {
+        "stat": "OK",
+        "fields": ["資料日期", "股票代號", "股票名稱", "除權息前收盤價", "除權息參考價", "權值+息值", "權/息"],
+        "data": [["115年07月01日", "2330", "台積電", "1,000.00", "995.00", "5.0", "息"],
+                 ["115年07月01日", "0050", "ETF", "100.00", "98.00", "2.0", "息"]],
+    }
+    fake_tpex = {
+        "stat": "OK",
+        "tables": [{
+            "fields": ["除權息日期", "代號", "名稱", "除權息前收盤價", "除權息參考價", "權值", "息值", "權值+息值", "權/息"],
+            "data": [["115/07/02", "6488", "環球晶", "400.00", "390.00", "0", "10", "10", "除息"]],
+        }],
+    }
+    with mock.patch.object(data.requests, "get", return_value=mock.Mock(json=lambda: fake_twse)):
+        r1 = data.fetch_exrights_twse(dt.date(2026, 7, 1), dt.date(2026, 7, 10))
+    assert len(r1) == 1 and r1[0] == [dt.date(2026, 7, 1), "2330", "tse", 1000.0, 995.0, "息"], r1
+    with mock.patch.object(data.requests, "get", return_value=mock.Mock(json=lambda: fake_tpex)):
+        r2 = data.fetch_exrights_tpex(dt.date(2026, 7, 1), dt.date(2026, 7, 10))
+    assert len(r2) == 1 and r2[0] == [dt.date(2026, 7, 2), "6488", "otc", 400.0, 390.0, "除息"], r2
+
+    # apply_adjusted：上市正常除息；上櫃 Yahoo 已配股分割避免雙重除權；最新一日因子 = 1.0
+    d1, d2, d3 = dt.date(2026, 6, 30), dt.date(2026, 7, 1), dt.date(2026, 7, 2)
+    raw = data._frame([
+        [d1, "2330", "台積電", "tse", 100.0, 102.0, 99.0, 100.0, 1000],
+        [d2, "2330", "台積電", "tse", 95.0, 96.0, 94.0, 95.0, 1000],
+        [d3, "2330", "台積電", "tse", 95.0, 97.0, 95.0, 96.0, 1000],
+        # 上櫃股票 Yahoo 歷史：官方前收 100、除權息參考價 49（配股 1:1＋配息 2），Yahoo 已先把 d1 除權成 50
+        [d1, "6488", "環球晶", "otc", 50.0, 51.0, 49.5, 50.0, 500],
+        [d2, "6488", "環球晶", "otc", 49.0, 50.0, 48.5, 49.0, 500],
+        [d3, "6488", "環球晶", "otc", 49.0, 50.5, 49.0, 50.0, 500],
+    ])
+    exr = pd.DataFrame([
+        [pd.Timestamp(d2), "2330", "tse", 100.0, 95.0, "息"],
+        [pd.Timestamp(d2), "6488", "otc", 100.0, 49.0, "除權息"],
+    ], columns=data.EXRIGHTS_COLS)
+    adj = data.apply_adjusted(raw, exr)
+    t_sub = adj[adj["code"] == "2330"].sort_values("date")["close"].tolist()
+    o_sub = adj[adj["code"] == "6488"].sort_values("date")["close"].tolist()
+    assert t_sub == [95.0, 95.0, 96.0], t_sub        # 上市 d1 還原為 95，最新日維持 96
+    assert o_sub == [49.0, 49.0, 50.0], o_sub        # 上櫃只乘 49/50=0.98，不雙重除權，最新日維持 50
+    print("save() 精度與除權息還原 OK")
+
+
 if __name__ == "__main__":
     test_yahoo_parser()
     test_backfill_uses_yahoo_for_otc_history()
@@ -185,6 +240,7 @@ if __name__ == "__main__":
     test_today_tpex_duplicate_rejected()
     test_incremental_save()
     test_push_failure_still_saves()
+    test_save_precision_and_exrights()
     print("\n穩定性測試通過 ✅")
 
 

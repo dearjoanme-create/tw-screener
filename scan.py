@@ -121,7 +121,8 @@ def record(a, base, res, rs, ch, sec, sec_rank, basic_ok):
             setups.append({"side": x["side"], "title": x["title"], "trigger": x["trigger"],
                            "stop": x["stop"].get("use") or x["stop"]["fixed"], "trend_stop": x["stop"]["trend"],
                            "stop_method": x["stop"].get("method", ""), "term": x.get("term", ""),
-                           "vol_ref": x.get("vol_ref"), "need_vol": x["need_vol"], "why": x.get("why", [])})
+                           "vol_ref": x.get("vol_ref"), "need_vol": x["need_vol"],
+                           "vol_mode": x.get("vol_mode", "none"), "why": x.get("why", [])})
     rank = sec_rank.get(sec, (None, None))[0] if sec else None
     return {
         **base,
@@ -152,6 +153,9 @@ def screen(df, last_date, short_ok=None, ctx=None):
     exclude = load_exclude()
     df = df.sort_values(["code", "date"])
     rs = rs_rank(df, last_date)
+    prev_dates = df.loc[df["date"] < last_date, "date"]
+    prev_date = prev_dates.max() if len(prev_dates) else None
+    rs_prev = rs_rank(df[df["date"] <= prev_date], prev_date) if prev_date is not None else {}
     sec_rank = sector_rank(df, last_date, industry)
     out = {"long": [], "short": [], "confirmed": [], "excluded": [], "watch": [], "records": {}, "analyses": {}}
     for code, g in df.groupby("code"):
@@ -161,10 +165,11 @@ def screen(df, last_date, short_ok=None, ctx=None):
         vol5 = g["volume"].tail(5).mean()
         basic_ok = code not in exclude and last["close"] >= config.MIN_PRICE and vol5 >= config.MIN_AVG_VOL_LOTS
         r = rs.get(code)
+        r_prev = rs_prev.get(code)
         try:
             a = analyze(g)
             res = evaluate(a, a.t, r)
-            conf = confirmed_today(a, r) if basic_ok else []
+            conf = confirmed_today(a, rs=r, rs_prev=r_prev) if basic_ok else []
         except Exception as e:  # noqa: BLE001
             print(f"{code} 判斷錯誤：{type(e).__name__} {e}")
             continue
@@ -225,7 +230,7 @@ def message(res, mkt, last_date, short_ok=None, hold_lines=None):
                          + (f"｜{mg['date'][5:].replace('-', '/')} 資料" if mg["date"] != f"{last_date:%Y-%m-%d}" else ""))
             lines.append(f"{'🟢' if mg['level'] == 'good' else '🔴' if mg['level'] == 'bad' else '🟡' if mg['level'] == 'warn' else '⚪'} {mg['verdict']}")
         sides = [s for s in sides if mkt[f"allow_{s}"]]
-        lines.append("今天只推" + ("多方" if sides == ["long"] else "空方" if sides == ["short"] else "多空")
+        lines.append("今天只推" + ("多方" if sides == ["long"] else "空方" if sides == ["short"] else "多空" if sides else "觀望")
                      + ("（大盤在月線下，多方只做短線）" if mkt.get("long_counter") and "long" in sides else ""))
     for side in sides:
         items = res[side]
@@ -237,8 +242,15 @@ def message(res, mkt, last_date, short_ok=None, hold_lines=None):
             lines.append("今天沒有符合的股票")
         for i, r in enumerate(items[:config.LINE_TOP_N], 1):
             arrow = "≥" if side == "long" else "≤"
-            vol = (f"、量≥{int(r['need_vol'] * r['vol_ref']):,}張（昨量{r['need_vol']}倍）"
-                   if r["need_vol"] and r.get("vol_ref") else "")
+            vmode = r.get("vol_mode")
+            if not r.get("need_vol") or vmode == "none":
+                vol = ""
+            elif vmode == "ma5":
+                vol = f"、量≥{int(r['need_vol'] * r['vol5']):,}張（均量{r['need_vol']}倍）"
+            elif r.get("vol_ref"):
+                vol = f"、量≥{int(r['need_vol'] * r['vol_ref']):,}張（昨量{r['need_vol']}倍）"
+            else:
+                vol = ""
             lines.append(f"{i}. {r['code']} {r['name']}｜{r['title']}｜{r['position']}｜{r['score']}分"
                          + (f"｜{r['term']}" if r.get("term") else ""))
             lines.append(f"  收{_n(r['close'])}→收盤要{arrow}{_n(r['trigger'])}（{r['gap_pct']:.1f}%）{vol}")
@@ -320,7 +332,7 @@ def main():
         print(f"產業分類有問題，這次不排類股：{e}")
         industry = {}
 
-    try:  # 大盤融資：只做標註（回測顯示月線上揚＋融資減少時做多最有利）
+    try:  # 大盤融資：只做標註（回測顯示月線上揚＋融資減少時做多最有利）；維持使用原始未還原股價
         mh = data.update_margin_hist(df, sorted(df["date"].dt.date.unique()))
         mg = market.margin_status(mh, idx, mkt) if mkt else None
     except Exception as e:  # noqa: BLE001
@@ -329,9 +341,18 @@ def main():
     if mkt is not None:
         mkt["margin"] = mg
 
+    # 官方除權息還原：套用於選股與持股判斷（最新一日因子為 1.0，保留原價給上方融資維持率）
+    df_use = df
+    if config.USE_ADJUSTED:
+        try:
+            exr = data.update_exrights(df["date"].min().date(), last_date.date())
+            df_use = data.apply_adjusted(df, exr)
+        except Exception as e:  # noqa: BLE001
+            print(f"除權息還原失敗，這次改用未還原股價：{type(e).__name__} {e}")
+
     held = holdings.fetch()  # 沒設定持股功能 → None
     ctx = {"chips": data.chips_summary(chips), "industry": industry, "held": [h["code"] for h in held or []]}
-    res = screen(df, last_date, short_ok, ctx)
+    res = screen(df_use, last_date, short_ok, ctx)
     if mkt and mkt.get("long_counter"):  # 大盤在月線下還推的多方：只做短線
         for r in res["long"] + [x for x in res["confirmed"] if x["side"] == "long"]:
             r["term"] = "逆大盤短多" + (f"・{r['term']}" if r.get("term") in ("月線下短多",) else "")
@@ -369,7 +390,7 @@ def main():
 
     print(f"多方 {len(res['long'])} 檔、空方 {len(res['short'])} 檔、今日確認 {len(res['confirmed'])} 檔")
     try:
-        journal.nightly(payload, df)  # 寫進你的 Google 試算表（選股紀錄＋事後結果）
+        journal.nightly(payload, df_use)  # 寫進你的 Google 試算表（選股紀錄＋事後結果）
     except Exception as e:  # noqa: BLE001
         print(f"紀錄表更新失敗（不影響選股）：{type(e).__name__} {e}")
     if not config.PUSH_EVENING and not force:

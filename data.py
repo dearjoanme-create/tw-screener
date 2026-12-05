@@ -625,8 +625,11 @@ def load():
 def save(df):
     os.makedirs(os.path.dirname(DATA_FILE), exist_ok=True)
     dates = sorted(df["date"].unique())[-config.HISTORY_DAYS:]
-    df = df[df["date"].isin(dates)].sort_values(["code", "date"])
-    df.to_csv(DATA_FILE, index=False, compression="gzip", float_format="%.4g")
+    df = df[df["date"].isin(dates)].sort_values(["code", "date"]).copy()
+    for col in ("open", "high", "low", "close"):
+        df[col] = df[col].round(2)
+    df["volume"] = df["volume"].round(3)
+    df.to_csv(DATA_FILE, index=False, compression="gzip")
 
 
 def update(today: dt.date):
@@ -787,3 +790,194 @@ def update_margin_hist(prices, dates, max_new=5):
         if rows:
             df.to_csv(MARGIN_HIST, index=False)
     return df
+
+
+# ------------------------------------------------------------------
+# 官方除權息表與歷史股價還原（存成 data/exrights.csv）
+# ------------------------------------------------------------------
+EXRIGHTS_FILE = os.path.join(os.path.dirname(__file__), "data", "exrights.csv")
+EXRIGHTS_COLS = ["date", "code", "market", "pre_close", "ref_price", "kind"]
+
+
+def _ex_date(s):
+    """解析民國／西元除權息日期（如 '115年07月01日'、'115/07/01'、'2026-07-01'）。"""
+    m = re.match(r"(\d{2,4})\D+(\d{1,2})\D+(\d{1,2})", str(s).strip())
+    if not m:
+        return None
+    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    try:
+        return dt.date(y + 1911 if y < 1911 else y, mo, d)
+    except ValueError:
+        return None
+
+
+def _exrights_rows(fields, data, market):
+    id_date = _find_col(fields, "日期")
+    id_code = _find_col(fields, "代號")
+    id_pre = _find_col(fields, "前收盤價")
+    id_ref = _find_col(fields, "參考價", exclude=("減除",))
+    # 精確找「權/息」，避免被「除權息日期」「權值」「息值」等欄位誤中
+    id_kind = next((i for i, f in enumerate(fields) if str(f).replace(" ", "") == "權/息"), None)
+    if None in (id_date, id_code, id_pre, id_ref):
+        return []
+    out = []
+    for r in data or []:
+        if len(r) <= max(id_date, id_code, id_pre, id_ref):
+            continue
+        code = str(r[id_code]).strip()
+        if not _is_common_stock(code):
+            continue
+        d = _ex_date(r[id_date])
+        pre_c = _num(r[id_pre])
+        ref_c = _num(r[id_ref])
+        if d is None or not pre_c or not ref_c or pre_c <= 0 or ref_c <= 0:
+            continue
+        kind = str(r[id_kind]).strip() if id_kind is not None and len(r) > id_kind else ""
+        out.append([d, code, market, round(pre_c, 4), round(ref_c, 4), kind])
+    return out
+
+
+def fetch_exrights_twse(start: dt.date, end: dt.date):
+    """上市除權息計算結果表（證交所 TWT49U）。"""
+    url = "https://www.twse.com.tw/rwd/zh/exRight/TWT49U"
+    params = {"startDate": start.strftime("%Y%m%d"), "endDate": end.strftime("%Y%m%d"), "response": "json"}
+    j = requests.get(url, params=params, headers=HEADERS, timeout=30).json()
+    if j.get("stat") not in (None, "OK"):
+        return []
+    tables = j.get("tables") or [{"fields": j.get("fields"), "data": j.get("data")}]
+    for t in tables:
+        fields = t.get("fields") or []
+        if _find_col(fields, "代號") is not None and _find_col(fields, "前收盤價") is not None:
+            return _exrights_rows(fields, t.get("data") or [], "tse")
+    return []
+
+
+def fetch_exrights_tpex(start: dt.date, end: dt.date):
+    """上櫃除權息計算結果表（櫃買中心 exDailyQ_result.php）。"""
+    url = "https://www.tpex.org.tw/web/stock/exright/dailyquo/exDailyQ_result.php"
+    params = {
+        "l": "zh-tw",
+        "d": f"{start.year - 1911}/{start.month:02d}/{start.day:02d}",
+        "ed": f"{end.year - 1911}/{end.month:02d}/{end.day:02d}",
+        "o": "json",
+    }
+    j = requests.get(url, params=params, headers=HEADERS, timeout=TPEX_TIMEOUT).json()
+    for t in j.get("tables") or []:
+        fields = t.get("fields") or []
+        if _find_col(fields, "代號") is not None and _find_col(fields, "前收盤價") is not None:
+            return _exrights_rows(fields, t.get("data") or [], "otc")
+    data = j.get("aaData") or []
+    if data:
+        fields = ["除權息日期", "代號", "名稱", "除權息前收盤價", "除權息參考價", "權值", "息值", "權值+息值", "權/息"]
+        return _exrights_rows(fields, data, "otc")
+    return []
+
+
+def load_exrights():
+    if os.path.exists(EXRIGHTS_FILE):
+        return pd.read_csv(EXRIGHTS_FILE, dtype={"code": str}, parse_dates=["date"])
+    return pd.DataFrame(columns=EXRIGHTS_COLS)
+
+
+def update_exrights(start: dt.date, end: dt.date):
+    """更新上市＋上櫃除權息表至 data/exrights.csv。已有歷史時僅增量抓最近 14 天。"""
+    old = load_exrights()
+    if len(old) and old["date"].min().date() <= start + dt.timedelta(days=30):
+        fetch_start = max(start, end - dt.timedelta(days=14))
+    else:
+        fetch_start = start
+    rows = []
+    cur = fetch_start
+    while cur <= end:
+        nxt = min(end, cur + dt.timedelta(days=180))
+        for name, fn in (("TWSE", fetch_exrights_twse), ("TPEX", fetch_exrights_tpex)):
+            try:
+                rows += fn(cur, nxt)
+            except Exception as e:  # noqa: BLE001
+                print(f"除權息 {name} ({cur}..{nxt}) 抓取失敗：{type(e).__name__}")
+            time.sleep(SLEEP)
+        cur = nxt + dt.timedelta(days=1)
+    if rows:
+        new = pd.DataFrame(rows, columns=EXRIGHTS_COLS)
+        new["date"] = pd.to_datetime(new["date"])
+        df = pd.concat([old, new], ignore_index=True) if len(old) else new
+        df = df.drop_duplicates(["date", "code"], keep="last").sort_values(["date", "code"]).reset_index(drop=True)
+        os.makedirs(os.path.dirname(EXRIGHTS_FILE), exist_ok=True)
+        df.to_csv(EXRIGHTS_FILE, index=False)
+        return df
+    return old
+
+
+def apply_adjusted(df, exrights=None):
+    """依官方除權息表將歷史 OHLC 往回還原（最新一日還原因子為 1.0，不改變最新收盤價）。
+    上櫃歷史若由 Yahoo 補齊（已做過配股分割調整），自動偵測 abs(prev_c / pre_c - 1) > 0.02
+    改用 ref_price / prev_c，避免雙重除權。"""
+    import numpy as np
+
+    if df is None or df.empty:
+        return df
+    if exrights is None:
+        exrights = load_exrights()
+    if exrights is None or exrights.empty:
+        return df.copy()
+
+    out = df.copy()
+    ex = exrights.copy()
+    ex["code"] = ex["code"].astype(str)
+    ex["date"] = pd.to_datetime(ex["date"])
+
+    # 按代號分組查詢除權息事件
+    ev_by_code = {}
+    for code, g in ex.sort_values("date").groupby("code"):
+        ev_by_code[code] = list(zip(
+            g["date"].to_numpy(dtype="datetime64[ns]"),
+            g["pre_close"].to_numpy(float),
+            g["ref_price"].to_numpy(float),
+        ))
+
+    o = out["open"].to_numpy(float, copy=True)
+    h = out["high"].to_numpy(float, copy=True)
+    l = out["low"].to_numpy(float, copy=True)
+    c = out["close"].to_numpy(float, copy=True)
+    dates_all = out["date"].to_numpy(dtype="datetime64[ns]")
+    markets_all = out["market"].to_numpy() if "market" in out.columns else None
+
+    codes_series = out["code"].astype(str)
+    relevant = codes_series.isin(ev_by_code)
+    if not relevant.any():
+        return out
+
+    # 僅對有除權息紀錄的股票計算還原因子
+    idx_positions = np.flatnonzero(relevant.to_numpy())
+    sub_codes = codes_series.iloc[idx_positions]
+    for code, grp in pd.Series(idx_positions).groupby(sub_codes.to_numpy()):
+        pos_arr = grp.to_numpy()
+        d_sub = dates_all[pos_arr]
+        order = np.argsort(d_sub)
+        pos_arr = pos_arr[order]
+        d_sub = d_sub[order]
+        c_sub = c[pos_arr]
+        mk = str(markets_all[pos_arr[-1]]) if markets_all is not None else ""
+        factors = np.ones(len(pos_arr), dtype=float)
+        changed = False
+        for ev_d, pre_c, ref_c in ev_by_code[code]:
+            if ev_d <= d_sub[0] or ev_d > d_sub[-1]:
+                continue
+            k = int(np.searchsorted(d_sub, ev_d))
+            if k <= 0 or k >= len(pos_arr):
+                continue
+            prev_c = float(c_sub[k - 1])
+            ratio = ref_c / pre_c
+            if mk == "otc" and prev_c > 0 and abs(prev_c / pre_c - 1) > 0.02 and ref_c <= prev_c * 1.02:
+                ratio = ref_c / prev_c
+            if 0 < ratio <= 1.05:
+                factors[:k] *= ratio
+                changed = True
+        if changed:
+            o[pos_arr] = np.round(o[pos_arr] * factors, 2)
+            h[pos_arr] = np.round(h[pos_arr] * factors, 2)
+            l[pos_arr] = np.round(l[pos_arr] * factors, 2)
+            c[pos_arr] = np.round(c[pos_arr] * factors, 2)
+
+    out["open"], out["high"], out["low"], out["close"] = o, h, l, c
+    return out

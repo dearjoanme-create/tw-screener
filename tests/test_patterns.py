@@ -81,9 +81,9 @@ def test_long_setups():
     need = max(a.h[t], a.c[t - 3:t + 1].mean(), a.c[t] * 1.02)
     assert r["trigger"] >= need and r["trigger"] - need < P.tick(need) + 1e-9
     assert r["stop"]["fixed"] <= r["trigger"] * 0.95 and r["stop"]["trend"] > 0
-    # 回後買上漲：停損設在轉折波低點（不超過 10% 才用）
-    assert r["stop"]["method"] == "轉折低點" and r["stop"]["use"] <= r["stop"]["trend"] + 1e-9
-    assert r["need_vol"] == 1.3 and r["vol_ref"] == int(round(a.v[t]))
+    # 回後買上漲：停損設在轉折波低點（不超過 10% 才用；不足 3% 自動放寬至 3%）
+    assert r["stop"]["method"].startswith("轉折低點") and r["stop"]["use"] <= r["stop"]["trend"] + 1e-9
+    assert r["need_vol"] == 0 and r["vol_mode"] == "none" and r["vol_ref"] == int(round(a.v[t]))
     print("多方進場位置 OK：", r["title"], r["trigger"], r["note"])
 
 
@@ -92,11 +92,19 @@ def test_short_setups_on_mirrored_charts():
     cases = {"S2": uptrend_pullback(), "S3": bull_box(), "S1": bottom_base(), "S5": big_black()}
     for key, df in cases.items():
         a = analyze(mirror(df))
-        r = P.evaluate(a, a.t, rs=30)
         got = [s[0] for s in P.find_setups(a, a.t)]
         assert key in got, (key, got)
-        assert r["short"] is not None, (key, r["excluded"])
-        assert r["short"]["trigger"] < r["short"]["close"]
+        # 方案 B 預設只啟用 S2/S5；全部開啟時四種都應通過
+        r_planb = P.evaluate(a, a.t, rs=30)
+        if key in P.C.ENABLED_SHORT:
+            assert r_planb["short"] is not None, (key, r_planb["excluded"])
+            assert r_planb["short"]["trigger"] < r_planb["short"]["close"]
+        else:
+            assert r_planb["short"] is None or r_planb["short"]["key"] in P.C.ENABLED_SHORT
+        with mock.patch.object(P.C, "ENABLED_SHORT", None):
+            r = P.evaluate(a, a.t, rs=30)
+            assert r["short"] is not None, (key, r["excluded"])
+            assert r["short"]["trigger"] < r["short"]["close"]
     print("空方進場位置 OK（多方圖上下翻轉）")
 
 
@@ -110,7 +118,7 @@ def test_rules():
     a = analyze(df)
     bad = P.rules_long(a, a.t, "L1", P.trigger(a, a.t, 1, None))
     assert any("上漲第3根" in x for x in bad), bad
-    # 觸發價在月線下 → 盤底還沒突破月線
+    # 觸發價在明日月線下 → 盤底還沒突破月線
     a = analyze(uptrend_pullback())
     with mock.patch.object(P.C, "LONG_BELOW_MA20", False):
         assert any("盤底還沒突破月線" in x for x in P.rules_long(a, a.t, "L2", a.ma[20][a.t] * 0.95))
@@ -118,10 +126,12 @@ def test_rules():
     bad = P.rules_long(a, a.t, "L2", a.ma[20][a.t] * 0.95)
     assert not any("盤底還沒突破月線" in x for x in bad)
     assert all("3 線多排" not in x for x in bad)
-    # 上方有週線壓力
+    # 上方有週線壓力：方案 B 預設關閉多方週線壓力；開啟時尊重手動覆寫 a.w_heads
     a.w_heads = [a.c[a.t] * 1.06]
     trig = P.trigger(a, a.t, 1, None)
-    assert any("週線壓力" in x for x in P.rules_long(a, a.t, "L2", trig))
+    assert not any("週線壓力" in x for x in P.rules_long(a, a.t, "L2", trig))
+    with mock.patch.object(P.C, "USE_WEEKLY_PRESSURE_LONG", True):
+        assert any("週線壓力" in x for x in P.rules_long(a, a.t, "L2", trig))
     # 空頭的反彈不做多
     a = analyze(downtrend_rebound())
     assert any("空頭的反彈" in x for x in P.rules_long(a, a.t, "L3", a.c[a.t] * 1.03))
@@ -160,8 +170,12 @@ def test_market_status():
     idx = uptrend_pullback().drop(columns="volume")
     m = market.status(idx)
     assert m["trend"] == "多頭" and m["allow_long"] and not m["allow_short"], m
-    m = market.status(mirror(idx.assign(volume=1)).drop(columns="volume"))
-    assert m["trend"] == "空頭" and m["allow_short"] and m["allow_long"] and m["long_counter"], m
+    down_idx = mirror(idx.assign(volume=1)).drop(columns="volume")
+    m = market.status(down_idx)
+    assert m["trend"] == "空頭" and m["allow_short"] and not m["allow_long"] and not m["long_counter"], m
+    with mock.patch.object(market.C, "LONG_BELOW_MARKET", True):
+        m2 = market.status(down_idx)
+        assert m2["allow_short"] and m2["allow_long"] and m2["long_counter"], m2
     print("大盤狀態 OK：", m["label"], m["capital"])
 
 
@@ -381,12 +395,18 @@ def test_holdings_new_rules():
 
 def test_long_below_market():
     import market
-    idx = mirror(build(flat(60) + [(30, 0.2)]))  # 大盤在月線下
+    idx = mirror(build(flat(60) + [(30, 0.2)]))  # 大盤在月線下且月線下彎
     m = market.status(idx)
-    assert not m["above_ma20"] and m["allow_long"] and m["long_counter"] and m["allow_short"]
-    with mock.patch.object(market.C, "LONG_BELOW_MARKET", False):
-        assert not market.status(idx)["allow_long"]
-    print("大盤月線下也推多方（逆大盤短多）OK")
+    assert not m["above_ma20"] and not m["allow_long"] and not m["long_counter"] and m["allow_short"], m
+    with mock.patch.object(market.C, "LONG_BELOW_MARKET", True):
+        m2 = market.status(idx)
+        assert m2["allow_long"] and m2["long_counter"] and m2["allow_short"], m2
+    # 大盤剛跌破月線但月線還在上揚：SHORT_REQUIRE_MA20_DOWN = True 時不允許放空
+    up_then_dip = build(flat(60) + [(25, 0.20), (1, -0.09)])
+    m3 = market.status(up_then_dip)
+    if not m3["above_ma20"] and m3["ma20_dir"] == "上揚":
+        assert not m3["allow_short"], m3
+    print("大盤濾網（月線下與月線下彎空方條件）OK")
 
 
 def test_margin_status():
@@ -402,7 +422,7 @@ def test_margin_status():
 
 
 def test_alignment_and_stop_plan():
-    # 均線 3 線多排：多頭一路上漲，明天收高 → 通過；回檔中 5 日線掉到 10 日線下 → 不通過
+    # 均線 3 線多排：多頭一路上漲，明天收高 → 通過；回檔中 5 日線掉到 10 日線下 → REQUIRE_3LINE=True 時不通過
     up = build(flat(60) + [(40, 0.30)])
     a = analyze(up)
     assert P.aligned_tomorrow(a, a.t, 1, a.c[a.t] * 1.02)[0]
@@ -410,13 +430,21 @@ def test_alignment_and_stop_plan():
     assert P.aligned_tomorrow(down, down.t, -1, down.c[down.t] * 0.98)[0]
     assert not P.aligned_tomorrow(down, down.t, 1, down.c[down.t] * 1.02)[0]
     a = analyze(uptrend_pullback())
-    bad = P.rules_long(a, a.t, "L2", P.trigger(a, a.t, 1, None))
-    assert any("3 線多排" in x for x in bad), bad
-    # 停損：依型態，超過 10% 改固定 5%
+    trig = P.trigger(a, a.t, 1, None)
+    assert not any("3 線多排" in x for x in P.rules_long(a, a.t, "L2", trig))  # REQUIRE_3LINE=False
+    with mock.patch.object(P.C, "REQUIRE_3LINE", True):
+        bad = P.rules_long(a, a.t, "L2", trig)
+        assert any("3 線多排" in x for x in bad), bad
+    # 停損：區間內用型態、不足 STOP_MIN 放寬至 3%、超過 STOP_MAX 依 STOP_OVER_CAP 夾在 10% 或退回固定 5%
     assert P.stop_plan(1, 100, 95, "轉折低點") == (95, "轉折低點")
-    assert P.stop_plan(1, 100, 85, "轉折低點")[1] == "固定 5%"
+    assert P.stop_plan(1, 100, 99, "突破點") == (97.0, "突破點（放寬至 3%）")
+    assert P.stop_plan(1, 100, 85, "轉折低點") == (90.0, "轉折低點（上限 10%）")
+    with mock.patch.object(P.C, "STOP_OVER_CAP", False):
+        assert P.stop_plan(1, 100, 85, "轉折低點")[1] == "固定 5%"
     assert P.stop_plan(-1, 100, 104, "轉折高點") == (104, "轉折高點")
-    print("均線排列、停損設法 OK")
+    assert P.stop_plan(-1, 100, 101, "跌破點") == (103.0, "跌破點（放寬至 3%）")
+    assert P.stop_plan(-1, 100, 115, "轉折高點") == (110.0, "轉折高點（上限 10%）")
+    print("均線排列、停損設法（下限 3%、上限 10%）OK")
 
 
 def test_merge_flat_pivots():
@@ -433,6 +461,114 @@ def test_merge_flat_pivots():
     kinds = [p.kind for p in merged]
     assert all(x != y for x, y in zip(kinds, kinds[1:])), "合併後頭、底仍要交錯"
     print("橫盤轉折合併 OK：", len(raw), "→", len(merged))
+
+
+def test_audit_bugfixes():
+    import check
+    import holdings as HD
+    import journal
+
+    # 1. 階梯交界減一檔
+    assert P.step_down(10.0) == 9.99
+    assert P.step_down(50.0) == 49.95
+    assert P.step_down(100.0) == 99.9
+    assert P.step_down(500.0) == 499.5
+    assert P.step_down(1000.0) == 999.0
+    assert P.step_up(99.9) == 100.0
+    assert P.step_up(100.0) == 100.5
+
+    # 2. L5 不因今天無量小黑K提前 break 而遮蔽昨天的大量黑K
+    df = big_black()
+    c_last = df["close"].iloc[-1]
+    # 在原本大黑K後多加一天無量小黑K（仍在大黑K高點之下）
+    df2 = add_bar(df, c_last * 1.001, c_last * 1.003, c_last * 0.996, c_last * 0.997, 800)
+    a2 = analyze(df2)
+    assert "L5" in [s[0] for s in P.find_setups(a2, a2.t)], P.find_setups(a2, a2.t)
+
+    # 3. 週線壓力無前視偏差 & 排除未完成週K
+    long_df = build([(15, 0.25), (10, -0.15), (15, 0.25), (10, -0.15), (15, 0.25), (10, -0.15),
+                     (15, 0.25), (10, -0.15), (15, 0.25)], end="2026-11-04")  # 2026-11-04 是週三
+    aw = analyze(long_df)
+    # 早期日期不應該看到未來才確認的週線頭
+    assert len(aw.w_heads_at(30)) <= len(aw.w_heads_at(aw.t))
+    # 每個可見週線頭的 conf_day 都必須 <= 當日 epoch day
+    for t_check in (40, 70, aw.t):
+        d_cur = int(aw.days[t_check])
+        expected = [p for p, idx_d, conf_d in aw._w_heads_piv if conf_d <= d_cur and idx_d >= d_cur - 365]
+        assert aw.w_heads_at(t_check) == expected
+
+    # 4. 放空報酬率統一為 (entry - price) / entry：100 放空漲到 110 → -10% 觸發絕對停損
+    h_short = {"code": "2330", "side": "short", "price": 100.0, "mode": "短", "advice": {"stop": 115.0}}
+    lv = HD.live_check(h_short, 110.0)
+    assert lv is not None and lv[0] == "出場" and "10%" in lv[1], lv
+    df_s = uptrend_pullback()
+    as_ = analyze(df_s)
+    r_s = HD.evaluate(as_, {"code": "2330", "side": "short", "price": as_.c[as_.t] / 1.10,
+                            "date": df_s["date"].iloc[-10].strftime("%Y-%m-%d"), "mode": "短",
+                            "stop": as_.c[as_.t] * 1.20})
+    assert abs(r_s["gain"] - (-0.10)) < 1e-3 and r_s["level"] == "出場" and "10%" in r_s["text"], r_s
+    # 確認 evaluate 輸出新增欄位（ma20, sum2, sum19, prev2_low, prev2_high）與預設模式
+    r_def_l = HD.evaluate(as_, {"code": "2330", "side": "long", "price": as_.c[as_.t],
+                                "date": df_s["date"].iloc[-5].strftime("%Y-%m-%d")})
+    assert r_def_l["mode"] == P.C.DEFAULT_LONG_MODE
+    for col in ("ma20", "sum2", "sum19", "prev2_low", "prev2_high"):
+        assert col in r_def_l, col
+    # live_check 支援長線守月線、20%+20% 守 10 日線、飆股守 3 日線與前 2 日高低點
+    h_long_m = {"code": "1", "side": "long", "price": 100.0, "mode": "長",
+                "advice": {"stop": 90.0, "sum19": 2000.0, "sum9": 1200.0}}
+    assert HD.live_check(h_long_m, 102.0)[0] == "出場"  # 跌破月線 (2000+102)/20=105.1
+    lv10 = HD.live_check(h_long_m, 130.0)               # 獲利 30%、乖離 22%，跌破 10 日線 133 → 停利
+    assert lv10 is not None and lv10[0] == "出場" and "10 日線" in lv10[1], lv10
+    assert HD.live_check(h_long_m, 135.0) is None       # 高於月線且高於 10 日線 133.5 → 續抱
+    # L4 停損改用橫盤下緣 lo、L1 豁免 RS
+    atg = analyze(tangle())
+    l4 = next(s for s in P.find_setups(atg, atg.t) if s[0] == "L4")
+    assert l4[2] < l4[1], l4
+    ab = analyze(bottom_base())
+    with mock.patch.object(P.C, "ENABLED_LONG", None):
+        ev_l1 = P.evaluate(ab, ab.t, rs=10)
+        assert not any("強度" in w for e in ev_l1["excluded"] if e["key"] == "L1" for w in e["why"])
+    h_mom_s = {"code": "1", "side": "short", "price": 100.0, "mode": "飆",
+               "advice": {"stop": 110.0, "sum2": 180.0, "prev2_high": 95.0}}
+    assert HD.live_check(h_mom_s, 96.0)[0] == "出場"    # 突破前 2 日高點 95
+    # _top_signal 用 HUGE_VOL (2.0x) 且有 k < 3 邊界保護；_engulf 有 k < 1 保護
+    assert HD._top_signal(as_, 2, 1, 0.30) is False
+    assert HD._engulf(as_, 0, 1) is False
+    up = build(flat(60) + [(30, 0.40)])
+    c0 = up["close"].iloc[-1]
+    up_mid_vol = add_bar(up, c0 * 1.03, c0 * 1.035, c0 * 0.97, c0 * 0.975, 2800)  # 1.4x (>=BIG_VOL, <HUGE_VOL)
+    amv = analyze(up_mid_vol)
+    assert HD._top_signal(amv, amv.t, 1, 0.30) is False
+
+    # 5. vol_mode ("none" / "ma5" / "both") 與 confirmed_today 重算 stop.use + rs_prev
+    df_u = uptrend_pullback()
+    au = analyze(df_u)
+    with mock.patch.object(P.C, "ENTRY_VOL", 0), mock.patch.object(P.C, "ENTRY_VOL_MA5", 1.5):
+        ev = P.evaluate(au, au.t, rs=80)["long"]
+        assert ev["vol_mode"] == "ma5" and ev["need_vol"] == 1.5
+        c_u = df_u["close"].iloc[-1]
+        close = max(ev["trigger"], c_u * 1.03)
+        low_v = add_bar(df_u, c_u * 1.001, close * 1.002, c_u * 0.998, close, 2200)  # < 1.5 * 2000
+        ok, why = P.entry_bar_ok(analyze(low_v), len(low_v) - 1, 1, ev["trigger"], ev["need_vol"],
+                                 ev["vol_mode"], ev["need_vol_ma5"])
+        assert not ok and any("5 日均量" in w for w in why), why
+    # confirmed_today 尊重 rs_prev
+    c_u = df_u["close"].iloc[-1]
+    ev0 = P.evaluate(au, au.t, rs=80)["long"]
+    close = max(ev0["trigger"], c_u * 1.03)
+    good_u = add_bar(df_u, c_u * 1.001, close * 1.002, c_u * 0.998, close, 2600)
+    assert P.confirmed_today(analyze(good_u), rs=80, rs_prev=20) == []
+    conf_ok = P.confirmed_today(analyze(good_u), rs=20, rs_prev=80)
+    assert len(conf_ok) == 1 and conf_ok[0]["stop"]["use"] <= conf_ok[0]["entry"] * (1 - P.C.STOP_MIN) + P.tick(conf_ok[0]["entry"])
+
+    # 6. check.py U 型分時量曲線與 quote_elapsed
+    assert abs(check.vol_fraction(115) - 0.59) < 1e-9
+    assert abs(check.vol_fraction(270) - 1.0) < 1e-9
+    assert check.vol_fraction(30) > 30 / 270.0  # 開盤前 30 分鐘量能佔比高於線性
+    now = dt.datetime(2026, 11, 5, 11, 0, tzinfo=check.TW)
+    assert check.quote_elapsed({"date": "20261105", "time": "10:30:00"}, now) == 90.0
+    assert check.quote_elapsed({"date": "20261104", "time": "10:30:00"}, now) == 120.0
+    print("稽核修復與方案 B 專項測試 OK")
 
 
 if __name__ == "__main__":
@@ -457,4 +593,5 @@ if __name__ == "__main__":
     test_market_status()
     test_random_charts_do_not_crash()
     test_screen_end_to_end()
+    test_audit_bugfixes()
     print("\n全部測試通過 ✅")

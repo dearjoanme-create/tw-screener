@@ -26,7 +26,8 @@ var ADVICE_SHEET = '建議';
 var HOLD_HEAD = ['id', 'code', 'name', 'market', 'side', 'price', 'date', 'mode', 'status',
                  'exit_price', 'exit_date', 'pnl', 'created', 'stop'];
 var MODE_NAME = { '短': '短線', '中': '中線', '長': '長線', '飆': '飆股' };
-var TAKE_PROFIT = 0.10, STOP_MAX = 0.10;
+var DEFAULT_LONG_MODE = '長', DEFAULT_SHORT_MODE = '短';
+var TAKE_PROFIT = 0.10, STOP_MAX = 0.10, BIG_GAIN = 0.20, LONG_BIAS = 0.20;
 var ICON = { '續抱': '🟢', '警示': '🟡', '減碼': '🟠', '出場': '🔴' };
 
 function prop(k) { return PropertiesService.getScriptProperties().getProperty(k) || ''; }
@@ -111,8 +112,11 @@ function handle(raw) {
   var s = normalize(raw), m;
   if (/^(說明|help|指令|\?|？)$/i.test(s)) return helpText();
   if ((m = s.match(/^(\d{4})$/))) return queryStock(m[1]);
-  if ((m = s.match(/^(買|多|做多|空|放空)\s*(\d{4})\s+(\d+(?:\.\d+)?)\s*(短|中|長|飆)?(?:\s*停損\s*(\d+(?:\.\d+)?))?$/)))
-    return addHolding(m[2], /空/.test(m[1]) ? 'short' : 'long', Number(m[3]), m[4] || '短', m[5] ? Number(m[5]) : null);
+  if ((m = s.match(/^(買|多|做多|空|放空)\s*(\d{4})\s+(\d+(?:\.\d+)?)\s*(短|中|長|飆)?(?:\s*停損\s*(\d+(?:\.\d+)?))?$/))) {
+    var side = /空/.test(m[1]) ? 'short' : 'long';
+    var mode = m[4] || (side === 'long' ? DEFAULT_LONG_MODE : DEFAULT_SHORT_MODE);
+    return addHolding(m[2], side, Number(m[3]), mode, m[5] ? Number(m[5]) : null);
+  }
   if ((m = s.match(/^(賣|回補|平倉)\s*(\d{4})(?:\s+(\d+(?:\.\d+)?))?$/))) return closeHolding(m[2], m[3] ? Number(m[3]) : null);
   if ((m = s.match(/^刪除\s*(\d{4})$/))) return deleteHolding(m[1]);
   if (s === '持股') return holdingsText();
@@ -124,10 +128,10 @@ function helpText() {
   return [
     '📖 可以用的指令',
     '2317　查個股分析',
-    '買 2317 210　記錄做多（預設短線）',
+    '買 2317 210　記錄做多（預設長線）',
     '買 2317 210 中　用中線規則（短／中／長／飆）',
     '買 2317 210 停損 200　自訂停損',
-    '空 2317 210　記錄放空',
+    '空 2317 210　記錄放空（預設短線）',
     '賣 2317 230　平倉（不寫價格用目前價格）',
     '刪除 2317　刪掉打錯的紀錄',
     '持股　目前持股和建議',
@@ -256,9 +260,10 @@ function openHoldings(withAdvice) {
   var adv = withAdvice ? adviceMap() : {};
   return rows(HOLD_SHEET, HOLD_HEAD).filter(function (r) { return r.status === 'open'; }).map(function (r) {
     var code = String(r.code).replace(/^'/, '');
+    var defMode = r.side === 'long' ? DEFAULT_LONG_MODE : DEFAULT_SHORT_MODE;
     return {
       code: code, name: r.name, market: r.market, side: r.side, price: Number(r.price),
-      date: dateStr(r.date), mode: r.mode || '短', stop: Number(r.stop) || null,
+      date: dateStr(r.date), mode: r.mode || defMode, stop: Number(r.stop) || null,
       advice: adv[code + r.side] || null, _row: r._row
     };
   });
@@ -310,7 +315,9 @@ function addHolding(code, side, price, mode, myStop) {
     rules = ['沒' + (up ? '跌破' : '站上') + '月線就續抱', '獲利超過 20%、乖離超過 20%，' + (up ? '跌破' : '站上') + ' 10 日線停利',
              '趨勢反轉確認就先停利出場'];
   } else if (mode === '飆') {
-    rules = ['沒破前 2 日低、沒破 3 日均線、沒出黑K就續抱', '量大增、開高走低出黑K就賣出'];
+    rules = up
+      ? ['沒破前 2 日低、沒破 3 日均線、沒出黑K就續抱', '量大增、開高走低出黑K就賣出']
+      : ['沒破前 2 日高、沒站上 3 日均線、沒出紅K就續抱', '量大增、開低走高出紅K就回補'];
   } else {
     rules = [(up ? '漲' : '跌') + '幅未達 10%，' + (up ? '跌破 ' : '站上 ') + line + ' 續抱',
              (up ? '漲' : '跌') + '幅超過 10%，收盤' + (up ? '跌破 ' : '站上 ') + line + ' 停利',
@@ -365,18 +372,47 @@ function saveAdvice(items) {
 }
 
 function liveAlert(h, price) {  // 跟 GitHub 13:00 檢查同一套判斷
-  var stop = stopOf(h), g = gainOf(h, price), a = h.advice || {}, line = null, name = '';
-  if (h.mode === '中' && a.sum9) { line = (Number(a.sum9) + price) / 10; name = '10 日線'; }
-  else if (h.mode === '短' && a.sum4) { line = (Number(a.sum4) + price) / 5; name = '5 日線'; }
-  if (h.side === 'long') {
-    if (price <= stop) return '🔴 跌破停損 ' + fmt(stop) + '，收盤前考慮出場';
-    if (g >= TAKE_PROFIT && line && price < line) return '🔴 漲幅超過 10%，目前跌破 ' + name + ' ' + fmt(line) + '，收盤確認就停利';
-    if (price <= stop * 1.015) return '🟡 接近停損 ' + fmt(stop);
+  var up = h.side === 'long';
+  var mode = h.mode || (up ? DEFAULT_LONG_MODE : DEFAULT_SHORT_MODE);
+  var stop = stopOf(h), g = gainOf(h, price), a = h.advice || {};
+
+  if (up && price <= stop) return '🔴 跌破停損 ' + fmt(stop) + '，收盤前考慮出場';
+  if (!up && price >= stop) return '🔴 突破停損 ' + fmt(stop) + '，收盤前考慮回補';
+  if (g <= -STOP_MAX) return '🔴 虧損超過 10%，絕對停損，收盤前考慮' + (up ? '出場' : '回補');
+
+  if (mode === '長') {
+    var ma20 = a.sum19 ? (Number(a.sum19) + price) / 20 : (a.ma20 ? Number(a.ma20) : null);
+    var ma10 = a.sum9 ? (Number(a.sum9) + price) / 10 : null;
+    if (ma20) {
+      if (up && price < ma20) return '🔴 目前跌破月線 ' + fmt(ma20) + '，長線收盤確認就出場';
+      if (!up && price > ma20) return '🔴 目前站上月線 ' + fmt(ma20) + '，長線收盤確認就回補';
+      var bias = (price / ma20 - 1) * (up ? 1 : -1);
+      if (g >= BIG_GAIN && bias >= LONG_BIAS && ma10) {
+        if (up && price < ma10) return '🔴 獲利超過 20%、乖離超過 20%，目前跌破 10 日線 ' + fmt(ma10) + '，收盤確認就停利';
+        if (!up && price > ma10) return '🔴 獲利超過 20%、乖離超過 20%，目前站上 10 日線 ' + fmt(ma10) + '，收盤確認就回補';
+      }
+    }
+  } else if (mode === '飆') {
+    var ma3 = a.sum2 ? (Number(a.sum2) + price) / 3 : null;
+    if (up) {
+      if (a.prev2_low && price < Number(a.prev2_low)) return '🔴 跌破前 2 日低點 ' + fmt(a.prev2_low) + '，收盤確認就出場';
+      if (ma3 && price < ma3) return '🔴 跌破 3 日均線 ' + fmt(ma3) + '，收盤確認就出場';
+    } else {
+      if (a.prev2_high && price > Number(a.prev2_high)) return '🔴 突破前 2 日高點 ' + fmt(a.prev2_high) + '，收盤確認就回補';
+      if (ma3 && price > ma3) return '🔴 站上 3 日均線 ' + fmt(ma3) + '，收盤確認就回補';
+    }
   } else {
-    if (price >= stop) return '🔴 突破停損 ' + fmt(stop) + '，收盤前考慮回補';
-    if (g >= TAKE_PROFIT && line && price > line) return '🔴 獲利超過 10%，目前站上 ' + name + ' ' + fmt(line) + '，收盤確認就回補';
-    if (price >= stop * 0.985) return '🟡 接近停損 ' + fmt(stop);
+    var line = null, name = '';
+    if (mode === '中' && a.sum9) { line = (Number(a.sum9) + price) / 10; name = '10 日線'; }
+    else if (mode === '短' && a.sum4) { line = (Number(a.sum4) + price) / 5; name = '5 日線'; }
+    if (g >= TAKE_PROFIT && line) {
+      if (up && price < line) return '🔴 漲幅超過 10%，目前跌破 ' + name + ' ' + fmt(line) + '，收盤確認就停利';
+      if (!up && price > line) return '🔴 獲利超過 10%，目前站上 ' + name + ' ' + fmt(line) + '，收盤確認就回補';
+    }
   }
+
+  if (up && price <= stop * 1.015) return '🟡 接近停損 ' + fmt(stop);
+  if (!up && price >= stop * 0.985) return '🟡 接近停損 ' + fmt(stop);
   return null;
 }
 

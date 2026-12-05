@@ -202,8 +202,8 @@ def confirm_runs():
     return out
 
 
-def trade(g, date, side, stop=None):
-    """照持股的短線規則模擬：訊號隔天收盤買進，之後每天收盤判斷，出現「出場」就用當天收盤賣出。"""
+def trade(g, date, side, stop=None, mode=None):
+    """照持股規則模擬：訊號隔天收盤買進，之後每天收盤判斷，出現「出場」就用當天收盤賣出。"""
     from indicators import analyze
 
     dates = g["date"].dt.strftime("%Y-%m-%d").tolist()
@@ -214,7 +214,9 @@ def trade(g, date, side, stop=None):
         return None
     entry = float(g["close"].iloc[i1])
     out = {"進場價": entry, "出場日": "", "出場價": "", "報酬%": "", "勝負": "持有中", "出場原因": ""}
-    h = {"code": "", "side": side, "price": entry, "date": dates[i1], "mode": "短"}
+    if mode is None:
+        mode = C.DEFAULT_LONG_MODE if side == "long" else C.DEFAULT_SHORT_MODE
+    h = {"code": "", "side": side, "price": entry, "date": dates[i1], "mode": mode}
     try:
         s = float(stop)
         # 建議停損要在進場價的正確一側、而且不超過 10%，否則用固定 5%
@@ -226,13 +228,13 @@ def trade(g, date, side, stop=None):
         ev = holdings.evaluate(analyze(g.iloc[:t + 1]), h)
         if ev["level"] == "出場":
             px = float(g["close"].iloc[t])
-            r = (px / entry - 1) if side == "long" else (entry / px - 1)
+            r = (px / entry - 1) if side == "long" else ((entry - px) / entry)
             out.update({"出場日": dates[t], "出場價": px, "報酬%": _pct(r), "勝負": "賺" if r > 0 else "賠",
                         "出場原因": ev["text"]})
             return out
     if len(g) - i1 - 1 >= MAX_HOLD:
         px = float(g["close"].iloc[i1 + MAX_HOLD])
-        r = (px / entry - 1) if side == "long" else (entry / px - 1)
+        r = (px / entry - 1) if side == "long" else ((entry - px) / entry)
         out.update({"出場日": dates[i1 + MAX_HOLD], "出場價": px, "報酬%": _pct(r),
                     "勝負": "賺" if r > 0 else "賠", "出場原因": f"持有滿 {MAX_HOLD} 天"})
     return out

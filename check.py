@@ -138,6 +138,36 @@ def fetch_quotes(stocks):
     return {}, ""
 
 
+TW_VOL_CURVE = (
+    (0, 0.00), (5, 0.08), (15, 0.18), (30, 0.28), (60, 0.42),
+    (90, 0.52), (115, 0.59), (150, 0.68), (180, 0.74), (210, 0.80),
+    (240, 0.86), (265, 0.93), (270, 1.00),
+)
+
+
+def vol_fraction(elapsed):
+    """台股 U 型分時累積量佔比（開盤與尾盤量較大，盤中較平），回傳 (0, 1]。"""
+    m = max(1.0, min(float(elapsed), 270.0))
+    for (m0, f0), (m1, f1) in zip(TW_VOL_CURVE, TW_VOL_CURVE[1:]):
+        if m <= m1:
+            return f0 + (f1 - f0) * (m - m0) / (m1 - m0)
+    return 1.0
+
+
+def quote_elapsed(q, now):
+    """計算報價對應的開盤已經過分鐘數，優先採用當日 q["time"]（避免報價延遲造成推估偏差）。"""
+    if q and q.get("date") == now.strftime("%Y%m%d") and q.get("time"):
+        parts = str(q["time"]).strip().split(":")
+        try:
+            hh, mm = int(parts[0]), int(parts[1])
+            ss = int(parts[2]) if len(parts) > 2 else 0
+            e = hh * 60 + mm + ss / 60.0 - 9 * 60
+            return max(1.0, min(e, 270.0))
+        except (ValueError, IndexError):
+            pass
+    return max(1.0, min(float((now.hour * 60 + now.minute) - 9 * 60), 270.0))
+
+
 def slot_of(now):
     """依執行時間分時段：12 點前預警、12 點那一小時算盤中、13 點後確認。"""
     if now.hour < 12:
@@ -154,7 +184,7 @@ def judge(r, q, elapsed):
     price, op = q["price"], q["open"] or q["price"]
     hi, lo = q["high"] or price, q["low"] or price
     prev = q["prev"] or r["close"]
-    proj = q["vol"] * TRADING_MIN / elapsed
+    proj = q["vol"] / vol_fraction(elapsed)
     rng = hi - lo
     chg = price / prev - 1
     miss = []
@@ -184,13 +214,26 @@ def judge(r, q, elapsed):
             notes.append("KD 還沒轉強")
         if side < 0 and k2 >= ref["k"]:
             notes.append("KD 還沒轉弱")
+    vmode = r.get("vol_mode")
+    need_vol = r.get("need_vol") or 0
+    need_ma5 = r.get("need_vol_ma5") or 0
     base = r.get("vol_ref")  # 昨天的量（新版）；舊名單沒有就用 5 日均量
-    if r.get("need_vol"):
-        if base:
-            if proj < r["need_vol"] * base:
-                miss.append(f"量能不夠（預估 {int(proj):,} 張，要昨天的 {r['need_vol']} 倍 {int(r['need_vol'] * base):,} 張）")
-        elif proj < r["need_vol"] * r["vol5"]:
-            miss.append(f"量能不夠（預估只有平常的 {proj / max(r['vol5'], 1):.1f} 倍，要 {r['need_vol']} 倍）")
+    if vmode != "none" and (need_vol or need_ma5):
+        if vmode == "ma5":
+            req = need_ma5 or need_vol
+            if req and proj < req * r["vol5"]:
+                miss.append(f"量能不夠（預估只有平常的 {proj / max(r['vol5'], 1):.1f} 倍，要 {req} 倍）")
+        elif vmode == "both":
+            if need_vol and base and proj < need_vol * base:
+                miss.append(f"量能不夠（預估 {int(proj):,} 張，要昨天的 {need_vol} 倍 {int(need_vol * base):,} 張）")
+            if need_ma5 and proj < need_ma5 * r["vol5"]:
+                miss.append(f"量能不夠（預估只有平常的 {proj / max(r['vol5'], 1):.1f} 倍，要 {need_ma5} 倍）")
+        elif need_vol:
+            if base:
+                if proj < need_vol * base:
+                    miss.append(f"量能不夠（預估 {int(proj):,} 張，要昨天的 {need_vol} 倍 {int(need_vol * base):,} 張）")
+            elif proj < need_vol * r["vol5"]:
+                miss.append(f"量能不夠（預估只有平常的 {proj / max(r['vol5'], 1):.1f} 倍，要 {need_vol} 倍）")
     if reached and not miss:
         status = "成形"
     elif reached:
@@ -308,14 +351,13 @@ def main():
         print("今天沒有開盤（假日或颱風假），跳過。")
         return
 
-    elapsed = min(max((now.hour * 60 + now.minute) - 9 * 60, 1), TRADING_MIN)
     run = {"time": now.strftime("%H:%M"), "slot": slot, "results": []}
     groups = {"成形": [], "價到條件不足": [], "曾到拉回": []}
     for r in items:
         q = quotes.get(r["code"])
         if not q or not q["price"]:
             continue
-        status, miss, proj, notes = judge(r, q, elapsed)
+        status, miss, proj, notes = judge(r, q, quote_elapsed(q, now))
         row = {"code": r["code"], "name": r["name"], "side": r["side"], "title": r["title"],
                "trigger": r["trigger"], "price": q["price"], "status": status, "miss": miss,
                "proj_vol": int(proj), "stop": r["stop"].get("use") or r["stop"]["fixed"],

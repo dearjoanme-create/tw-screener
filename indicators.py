@@ -269,17 +269,38 @@ def volume_tags(o, h, l, c, v, base, trend, t, high_zone, low_zone):
 # ------------------------------------------------------------------
 # 週線支撐壓力
 # ------------------------------------------------------------------
-def weekly_levels(df):
-    """用週K的 5 週均線轉折波，回傳 (週線頭的價位, 週線底的價位)。"""
+def weekly_pivots(df):
+    """用已收完的週K 5 週均線轉折波，回傳 (週線頭, 週線底)，每筆為 (price, idx_day, conf_day)。
+    idx_day／conf_day 為該週週五的 epoch 天數，第 t 天只看 conf_day <= days[t] 且近一年內的轉折，避免前視偏差。"""
     w = (df.set_index("date")[["open", "high", "low", "close"]]
          .resample("W-FRI").agg({"open": "first", "high": "max", "low": "min", "close": "last"})
          .dropna())
     if len(w) < 12:
         return [], []
+    # 最後一週若還沒收完（最後交易日早於該週週五），不納入計算
+    last_d = pd.Timestamp(df["date"].iloc[-1])
+    if w.index[-1] > last_d:
+        w = w.iloc[:-1]
+        if len(w) < 12:
+            return [], []
     wh, wl, wc = (w[k].to_numpy(float) for k in ("high", "low", "close"))
+    wdays = w.index.to_numpy(dtype="datetime64[D]").astype(np.int64)
     piv, _, _ = turning_waves(wh, wl, wc, sma(wc, 5))
-    piv = [x for x in piv if x.idx >= len(w) - 52]  # 只看近一年
-    return [p.price for p in piv if p.kind == "H"], [p.price for p in piv if p.kind == "L"]
+    heads = [(p.price, int(wdays[p.idx]), int(wdays[p.conf])) for p in piv if p.kind == "H"]
+    lows = [(p.price, int(wdays[p.idx]), int(wdays[p.conf])) for p in piv if p.kind == "L"]
+    return heads, lows
+
+
+def weekly_levels(df):
+    """用週K的 5 週均線轉折波，回傳 (週線頭的價位, 週線底的價位)。"""
+    heads, lows = weekly_pivots(df)
+    if not len(df):
+        return [], []
+    last_day = int(pd.Timestamp(df["date"].iloc[-1]).to_numpy().astype("datetime64[D]").astype(np.int64))
+    return (
+        [p for p, idx_d, conf_d in heads if conf_d <= last_day and idx_d >= last_day - 365],
+        [p for p, idx_d, conf_d in lows if conf_d <= last_day and idx_d >= last_day - 365],
+    )
 
 
 # ------------------------------------------------------------------
@@ -308,6 +329,12 @@ class Analysis:
     low_zone: np.ndarray
     w_heads: list = field(default_factory=list)
     w_lows: list = field(default_factory=list)
+    days: np.ndarray = field(default_factory=lambda: np.array([], dtype=np.int64))
+    tangled_arr: np.ndarray = field(default_factory=lambda: np.array([], dtype=bool))
+    _w_heads_piv: list = field(default_factory=list)
+    _w_lows_piv: list = field(default_factory=list)
+    _w_heads_orig: list = field(default_factory=list)
+    _w_lows_orig: list = field(default_factory=list)
 
     @property
     def t(self):
@@ -318,6 +345,26 @@ class Analysis:
 
     def lows(self, t=None):
         return confirmed(self.pivots, self.t if t is None else t, "L")
+
+    def w_heads_at(self, t=None):
+        """第 t 天可見的近一年週線頭價位（無前視偏差）；若測試手動覆寫 w_heads 則保留覆寫值。"""
+        if self.w_heads != self._w_heads_orig:
+            return list(self.w_heads)
+        t = self.t if t is None else t
+        if not len(self.days):
+            return list(self.w_heads)
+        d = int(self.days[t])
+        return [p for p, idx_d, conf_d in self._w_heads_piv if conf_d <= d and idx_d >= d - 365]
+
+    def w_lows_at(self, t=None):
+        """第 t 天可見的近一年週線底價位（無前視偏差）；若測試手動覆寫 w_lows 則保留覆寫值。"""
+        if self.w_lows != self._w_lows_orig:
+            return list(self.w_lows)
+        t = self.t if t is None else t
+        if not len(self.days):
+            return list(self.w_lows)
+        d = int(self.days[t])
+        return [p for p, idx_d, conf_d in self._w_lows_piv if conf_d <= d and idx_d >= d - 365]
 
     def ma_at(self, n, t=None):
         return float(self.ma[n][self.t if t is None else t])
@@ -344,8 +391,11 @@ class Analysis:
     def tangled(self, t=None, lines=(5, 10, 20)):
         """均線糾結：幾條均線彼此差距很小。"""
         t = self.t if t is None else t
+        if lines == (5, 10, 20) and len(self.tangled_arr) > t:
+            return bool(self.tangled_arr[t])
         m = [self.ma[n][t] for n in lines]
-        return max(m) / min(m) - 1 <= C.TANGLE_MAX
+        mn = min(m)
+        return bool(mn > 0 and max(m) / mn - 1 <= C.TANGLE_MAX)
 
     def kbar(self, t=None):
         t = self.t if t is None else t
@@ -376,6 +426,7 @@ def analyze(df, weekly=True):
     """df：一檔股票的日K（date, open, high, low, close, volume），依日期排序。"""
     df = df.sort_values("date").reset_index(drop=True)
     o, h, l, c, v = (df[k].to_numpy(float) for k in ("open", "high", "low", "close", "volume"))
+    days = df["date"].to_numpy(dtype="datetime64[D]").astype(np.int64)
     ma = {n: sma(c, n) for n in C.MA_LIST}
     k, d = kd(h, l, c)
     dif, _, osc = macd(c)
@@ -387,6 +438,14 @@ def analyze(df, weekly=True):
     lo60 = pd.Series(l).rolling(60, min_periods=20).min().to_numpy()
     high_zone = c >= hi60 * C.HIGH_ZONE
     low_zone = c <= lo60 * C.LOW_ZONE
-    wh, wl = weekly_levels(df) if weekly else ([], [])
+    m3 = np.vstack([ma[5], ma[10], ma[20]])
+    mn3 = np.min(m3, axis=0)
+    mx3 = np.max(m3, axis=0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        tangled_arr = (mn3 > 0) & ((mx3 / mn3 - 1) <= C.TANGLE_MAX)
+    w_hp, w_lp = weekly_pivots(df) if weekly else ([], [])
+    last_day = int(days[-1]) if len(days) else 0
+    wh = [p for p, idx_d, conf_d in w_hp if conf_d <= last_day and idx_d >= last_day - 365]
+    wl = [p for p, idx_d, conf_d in w_lp if conf_d <= last_day and idx_d >= last_day - 365]
     return Analysis(df, o, h, l, c, v, ma, k, d, dif, osc, vbase, pivots, pivots20, ws, wst, trend,
-                    high_zone, low_zone, wh, wl)
+                    high_zone, low_zone, wh, wl, days, tangled_arr, w_hp, w_lp, list(wh), list(wl))

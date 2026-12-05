@@ -42,6 +42,7 @@ def status(idx_df):
             label, cap = "盤整", "4 成"
 
     above = c > ma20
+    short_env = (not above) and (a.ma_down(20, t) if C.SHORT_REQUIRE_MA20_DOWN else True)
     return {
         "date": a.df["date"].iloc[t].strftime("%Y-%m-%d"),
         "close": round(float(c), 2),
@@ -53,8 +54,8 @@ def status(idx_df):
         "capital": cap,
         "above_ma20": bool(above),
         "allow_long": bool(above) or not C.MARKET_FILTER or C.LONG_BELOW_MARKET,
-        "long_counter": bool(not above and C.MARKET_FILTER),  # 大盤在月線下還推的多方＝逆大盤短多
-        "allow_short": (not above) or not C.MARKET_FILTER,
+        "long_counter": bool(not above and C.MARKET_FILTER and C.LONG_BELOW_MARKET),  # 大盤在月線下還推的多方＝逆大盤短多
+        "allow_short": bool(short_env) or not C.MARKET_FILTER,
     }
 
 
