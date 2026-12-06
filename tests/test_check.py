@@ -205,6 +205,8 @@ def test_market_margin_and_short_cover():
         print("\n--- 13:00 公開確認範例 ---\n" + pub)
         print("\n--- 13:00 私人庫存範例 ---\n" + priv)
         assert "大盤與籌碼" in pub and "維持率 169.7%" in pub and "VIX 42.77" in pub and "清洗充分" in pub
+        assert "觸價單：≥ 81.9 券買市價" in pub
+        assert check._tw_tick_ceil(101.2) == 101.5 and check._tw_tick_ceil(42.12) == 42.15
         assert "🔴 11/10 強制回補" in pub and "全市場可空餘額僅 40 張" in pub
         assert "強制回補倒數 2 天" in priv and "🔴4401" in priv
     print("13:00 大盤融資摘要＋空方強制回補紅字警語 OK")

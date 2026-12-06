@@ -10,6 +10,7 @@
 """
 import datetime as dt
 import json
+import math
 import os
 import sys
 import time
@@ -319,6 +320,14 @@ def cover_alert(h, short_cover, today_date):
     return "警示", f"{c_md} 強制回補（剩 {days_left} 天，{reason}），留意回補日"
 
 
+def _tw_tick_ceil(price):
+    """依台股升降單位無條件進位到合法掛單價位（供空單觸價回補單直接輸入券商 APP）。"""
+    p = float(price)
+    step = 0.01 if p < 10 else 0.05 if p < 50 else 0.1 if p < 100 else 0.5 if p < 500 else 1.0 if p < 1000 else 5.0
+    v = math.ceil(round(p / step, 6)) * step
+    return round(v, 2)
+
+
 def message(now, slot, groups, total, why="", mkt=None, data_date=""):
     """盤中通知：先結論 → 大盤與籌碼 → 分區列出可進場／不進場清單（適配 LINE 窄版寬度）。"""
     ok, near, back = groups["成形"], groups["價到條件不足"], groups["曾到拉回"]
@@ -360,6 +369,9 @@ def message(now, slot, groups, total, why="", mkt=None, data_date=""):
                 f"   {x['title']}｜現 {x['price']:g}（{word} {x['trigger']:g}）",
                 f"   {stop_str}",
             ]
+            if x["side"] == "short":
+                trig_px = _tw_tick_ceil(x["stop"])
+                lines.append(f"   觸價單：≥ {trig_px:g} 券買市價（防軋空）")
             for w in x.get("short_warn") or []:
                 lines.append(f"   {w}")
             if x.get("note"):
