@@ -83,6 +83,12 @@ SHORT_MAINT_LOOKBACK = 5  # 近幾個交易日內曾跌破 SHORT_MIN_MAINT 即�
 MARGIN_MAINT_SCALE = 1.074  # 抓不到全市場（含 ETF）收盤時，普通股估算維持率換算係數
 LONG_BELOW_MA20 = True    # 個股在自己的月線下也可以做短多：5 日線要站上 10 日線且向上，標「月線下短多」
 
+# ---------- 融券強制回補與券源警語 ----------
+SHORT_COVER_WARN_DAYS = 14   # 空方預備：距離強制回補日在 N 天內（或停券中）加註紅字警語（保留在名單）
+SHORT_COVER_HOLD_DAYS = 7    # 庫存空單：距離強制回補日在 N 天內發出持股警示／出場提醒
+SHORT_AVAIL_WARN = 100       # 全市場資券差額（融資餘額 - 融券餘額）低於此張數提醒可能無券可空
+SHORT_RATIO_WARN = 50.0      # 券資比 >= 此百分比提醒標借／軋空風險
+
 # ---------- 除權息還原 ----------
 USE_ADJUSTED = True       # 選股與回測前先用官方除權息表還原歷史股價
 

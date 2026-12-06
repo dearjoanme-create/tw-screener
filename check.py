@@ -245,48 +245,134 @@ def judge(r, q, elapsed):
     return status, miss, proj, notes
 
 
-def message(now, slot, groups, total, why=""):
-    """盤中通知：第一行就寫結論，原因用白話。"""
+def _fmt_n(x):
+    return f"{float(x):,.2f}".rstrip("0").rstrip(".")
+
+
+def market_block(mkt, data_date=""):
+    """大盤與融資維持率／VIX 摘要（整合於 13:00 推播中，取代晚間融資推播）。"""
+    if not mkt or (mkt.get("close") is None and not mkt.get("margin")):
+        return []
+    tag = f"（{data_date[5:].replace('-', '/')} 收盤）" if data_date else ""
+    out = [f"\n━━━ 大盤與籌碼{tag} ━━━"]
+    if mkt.get("close") is not None:
+        chg = f"（{mkt['chg_pct']:+.2f}%）" if mkt.get("chg_pct") is not None else ""
+        parts = [f"大盤 {_fmt_n(mkt['close'])}{chg}"]
+        if mkt.get("label"):
+            parts.append(mkt["label"])
+        if mkt.get("capital"):
+            parts.append(f"建議 {mkt['capital']}")
+        out.append("｜".join(parts))
+    mg = mkt.get("margin")
+    if mg:
+        chg5 = "" if mg.get("chg5") is None else f"（5日 {mg['chg5']:+,.0f} 億{'・過熱' if mg.get('hot') else ''}）"
+        m_parts = [f"融資 {mg['amt']:,.0f} 億{chg5}"]
+        if mg.get("maint") is not None:
+            m_parts.append(f"維持率 {mg['maint']:.1f}%")
+        if mg.get("vix") is not None:
+            m_parts.append(f"VIX {mg['vix']:.2f}")
+        out.append("｜".join(m_parts))
+        icon = {"good": "🟢", "bad": "🔴", "warn": "🟡"}.get(mg.get("level"), "⚪")
+        v_parts = []
+        if mg.get("washout"):
+            v_parts.append(f"籌碼：{mg['washout']}")
+        if mg.get("verdict"):
+            v_parts.append(f"{icon} {mg['verdict']}")
+        if v_parts:
+            out.append("｜".join(v_parts))
+    sides = [s for s in ("long", "short") if mkt.get(f"allow_{s}", True)]
+    env = "多空都看" if len(sides) == 2 else "只看多方" if sides == ["long"] else "只看空方" if sides == ["short"] else "觀望"
+    extra = ""
+    if mkt.get("long_counter") and "long" in sides:
+        extra += "（逆大盤短多）"
+    if mkt.get("short_blocked_maint"):
+        extra += f"（維持率<{C.SHORT_MIN_MAINT:.0f}%，停推空方防軋空）"
+    out.append(f"環境：{env}{extra}")
+    return out
+
+
+def cover_alert(h, short_cover, today_date):
+    """檢查庫存空單是否接近強制回補日；回傳 (level, text) 或 None。"""
+    if h.get("side", "long") != "short":
+        return None
+    cover = (short_cover or {}).get(h["code"])
+    if not cover or not cover.get("cover_date"):
+        return None
+    try:
+        sd = dt.date.fromisoformat(cover["cover_date"])
+        ed = dt.date.fromisoformat(cover.get("end_date") or cover["cover_date"])
+    except ValueError:
+        return None
+    if ed < today_date:
+        return None
+    days_left = max(0, (sd - today_date).days)
+    active = sd <= today_date <= ed
+    if not active and days_left > C.SHORT_COVER_HOLD_DAYS:
+        return None
+    c_md = cover["cover_date"][5:].replace("-", "/")
+    reason = cover.get("reason") or "停券回補"
+    if active:
+        return "出場", f"停券中（最後回補 {c_md}，{reason}），務必確認已回補"
+    if days_left <= 3:
+        return "出場", f"強制回補倒數 {days_left} 天（{c_md}，{reason}），收盤前務必回補"
+    return "警示", f"{c_md} 強制回補（剩 {days_left} 天，{reason}），留意回補日"
+
+
+def message(now, slot, groups, total, why="", mkt=None, data_date=""):
+    """盤中通知：先結論 → 大盤與籌碼 → 分區列出可進場／不進場清單。"""
     ok, near, back = groups["成形"], groups["價到條件不足"], groups["曾到拉回"]
     title = {"預警": "盤中預警", "盤中": "盤中檢查", "確認": "收盤前確認"}[slot]
     if slot == "確認":
         verdict = (f"{len(ok)} 檔可以進場，收盤前下單；其他先不動" if ok
                    else "今天沒有可以進場的股票，不用動作")
-        ok_head = "✅ 可以進場（收盤前下單）"
+        ok_head = "━━━ ✅ 可以進場（收盤前下單）━━━"
     else:
         verdict = (f"目前 {len(ok)} 檔符合條件，13:00 再確認，先不用下單" if ok
                    else "目前沒有符合條件的股票，13:00 再看")
-        ok_head = "✅ 目前符合（13:00 再確認）"
+        ok_head = "━━━ ✅ 目前符合（13:00 再確認）━━━"
     if total == 0:
         verdict = "今天沒有需要檢查的股票，不用動作"
     lines = [f"⏰ {now:%m/%d %H:%M} {title}", f"📌 結論：{verdict}"]
+    lines += market_block(mkt, data_date)
     if total == 0:
         return lines + ([why] if why else [])
 
+    def mode_lbl(x):
+        if x.get("term"):
+            return x["term"]
+        m = C.DEFAULT_LONG_MODE if x["side"] == "long" else C.DEFAULT_SHORT_MODE
+        return f"{m}線"
+
     def head(x):
-        return f"{x['code']} {x['name']}｜{'做多' if x['side'] == 'long' else '放空'}｜{x['title']}"
+        return f"{x['code']} {x['name']}｜{'做多' if x['side'] == 'long' else '放空'}（{mode_lbl(x)}）｜{x['title']}"
 
     if ok:
         lines.append(f"\n{ok_head}")
-        for x in ok:
+        for idx, x in enumerate(ok, 1):
             word = "突破" if x["side"] == "long" else "跌破"
-            lines += [head(x), f"  現價 {x['price']:g}，已{word}觸發價 {x['trigger']:g}",
-                      f"  停損 {x['stop']:g}" + (f"（{x['stop_method']}）" if x.get("stop_method") else "")
-                      + (f"｜{x['term']}" if x.get("term") else "")]
+            stop_str = f"停損 {x['stop']:g}" + (f"（{x['stop_method']}）" if x.get("stop_method") else "")
+            lines += [
+                f"{idx}. {head(x)}",
+                f"   現價 {x['price']:g}（{word} {x['trigger']:g}）｜{stop_str}",
+            ]
+            for w in x.get("short_warn") or []:
+                lines.append(f"   {w}")
             if x.get("note"):
-                lines.append(f"  參考：{x['note']}")
+                lines.append(f"   參考：{x['note']}")
     if near:
-        lines.append("\n⚠️ 價格到了，但先不要進場")
+        lines.append("\n━━━ ⚠️ 價到條件不足（先不進場）━━━")
         for x in near:
-            lines += [head(x), f"  原因：{'、'.join(x['miss'])}"]
+            lines += [f"• {head(x)}", f"  原因：{'、'.join(x['miss'])}"]
+            for w in x.get("short_warn") or []:
+                lines.append(f"  {w}")
     if back:
-        lines.append("\n↩️ 不進場：曾經到過觸發價又彈回")
+        lines.append("\n━━━ ↩️ 曾到拉回（不進場）━━━")
         for x in back:
-            lines.append(f"{head(x)}｜現價 {x['price']:g}（觸發 {x['trigger']:g}）")
+            lines.append(f"• {head(x)}｜現價 {x['price']:g}（觸發 {x['trigger']:g}）")
     rest = total - len(ok) - len(near) - len(back)
-    if rest > 0:
-        lines.append(f"\n其餘 {rest} 檔還沒到觸發價")
-    lines.append("\n以 13:30 收盤價為準" if slot == "確認" else "\n量能是用目前成交量推估全天，早盤通常偏高")
+    foot = [f"其餘 {rest} 檔還沒到觸發價"] if rest > 0 else []
+    foot.append("以 13:30 收盤價為準" if slot == "確認" else "量能是用目前成交量推估全天，早盤通常偏高")
+    lines.append("\n" + "｜".join(foot))
     return lines
 
 
@@ -313,6 +399,7 @@ def main():
         return
 
     mkt = cand.get("market") or {}
+    short_cover = cand.get("short_cover") or {}
     sides = [s for s in ("long", "short") if mkt.get(f"allow_{s}", True)]
     items = [r for s in sides for r in cand.get(s, [])]
     held = holdings.fetch()  # 持股只推給你：10:55 併入預警；13:00 另發一則（只在有出場／警示時）
@@ -361,19 +448,30 @@ def main():
         row = {"code": r["code"], "name": r["name"], "side": r["side"], "title": r["title"],
                "trigger": r["trigger"], "price": q["price"], "status": status, "miss": miss,
                "proj_vol": int(proj), "stop": r["stop"].get("use") or r["stop"]["fixed"],
-               "stop_method": r["stop"].get("method", ""), "note": "、".join(notes), "term": r.get("term", "")}
+               "stop_method": r["stop"].get("method", ""), "note": "、".join(notes), "term": r.get("term", ""),
+               "short_warn": r.get("short_warn") or []}
         run["results"].append(row)
         if status in groups:
             groups[status].append(row)
 
     alerts, status = [], []
+    lv_rank = {"出場": 3, "減碼": 2, "警示": 1, "續抱": 0}
     for h in held or []:
         q = quotes.get(h["code"])
+        cov = cover_alert(h, short_cover, now.date())
         if q and q["price"]:
             got = holdings.live_check(h, q["price"])
+            if cov and got:
+                top = cov[0] if lv_rank[cov[0]] >= lv_rank[got[0]] else got[0]
+                got = (top, f"{cov[1]}；{got[1]}")
+            elif cov:
+                got = cov
             if got:
                 alerts.append((got, h, q["price"]))
             status.append((got or ("續抱", ""), h, q["price"]))
+        elif cov:
+            alerts.append((cov, h, None))
+            status.append((cov, h, None))
         else:
             status.append((("警示", "抓不到即時報價"), h, None))
     alerts.sort(key=lambda x: x[0][0] != "出場")
@@ -381,7 +479,7 @@ def main():
     status.sort(key=lambda x: order.get(x[0][0], 9))
 
     def daily_lines():
-        """13:00 每天的庫存狀況：每檔一行（現價、損益、停損），有狀況的排前面。"""
+        """13:00 每天的庫存狀況：有狀況的排前面，每檔分兩行清楚呈現。"""
         out = []
         for (level, text), h, price in status:
             side = 1 if h.get("side", "long") == "long" else -1
@@ -393,30 +491,31 @@ def main():
                 out.append(f"{head}｜{text}")
                 continue
             g = (price / entry - 1) * side * 100
-            out.append(f"{head} 現{price:g}（{g:+.1f}%）停損 {stop:g}")
-            out.append(f"  {text or '續抱，沒有碰到停損、停利條件'}")
+            out.append(f"{head}｜現 {price:g}（{g:+.1f}%）｜停損 {stop:g}")
+            out.append(f"  → {text or '續抱，沒有碰到停損、停利條件'}")
         return out
 
     def hold_lines():
         out = []
         for (level, text), h, price in alerts:
             side = "多" if h.get("side", "long") == "long" else "空"
-            out.append(f"{holdings.ICON[level]}{h['code']} {h.get('name', '')} {side} 現{price:g}｜{text}")
+            px = f" 現{price:g}" if price is not None else ""
+            out.append(f"{holdings.ICON[level]}{h['code']} {h.get('name', '')} {side}{px}｜{text}")
         return out
 
     share = slot == "確認"  # 13:00 確認也推給 LINE_SHARE_IDS，所以不放持股
     if items and not run["results"]:
         why = "抓不到即時報價，請到網頁或 GitHub Actions 看看"
-    lines = message(now, slot, groups, len(run["results"]), why)
+    lines = message(now, slot, groups, len(run["results"]), why, mkt=mkt, data_date=cand.get("data_date", ""))
     run["source"] = src
     if lines and src == "Yahoo":
         lines.insert(1, "ℹ️ 證交所連不上，這次用 Yahoo 報價（可能延遲幾分鐘），下單前請再看一下現價")
     if lines and held and not share:
-        block = [f"\n📋 持股提醒（{len(held)} 檔）"] + (hold_lines() or ["都沒有碰到停損、停利條件，續抱"])
+        block = [f"\n━━━ 📋 持股提醒（{len(held)} 檔）━━━"] + (hold_lines() or ["都沒有碰到停損、停利條件，續抱"])
         lines[2:2] = block  # 放在結論下面
     url = line_push.dashboard_url()
     if lines and url:
-        lines.append(url)
+        lines.append(f"完整清單：{url}")
 
     # 持股是私人資料，不寫進 checks.json（網頁是公開的）
     checks["runs"].append(run)
@@ -436,14 +535,21 @@ def main():
         ok = line_push.push("\n".join(lines), share=share)
     if share and held and C.PUSH_HOLDINGS_DAILY:
         n_bad = sum(1 for (lv, _), _, _ in status if lv in ("出場", "減碼", "警示"))
-        private = [f"📋 庫存 {now:%m/%d %H:%M}（只有你收到）",
-                   (f"📌 {n_bad} 檔要注意，收盤 13:30 前處理" if n_bad else "📌 都沒有碰到停損、停利，續抱")] + daily_lines()
+        private = [
+            f"📋 庫存 {now:%m/%d %H:%M}（只有你收到）",
+            (f"📌 {n_bad} 檔要注意，收盤 13:30 前處理" if n_bad else "📌 都沒有碰到停損、停利，續抱"),
+            "━━━━━━━━━━━━━━",
+        ] + daily_lines()
         ok = line_push.push("\n".join(private), share=False) and ok
     elif share and alerts:
-        private = [f"📋 持股提醒 {now:%H:%M}（只有你收到）", "收盤 13:30 前還來得及處理："] + hold_lines()
+        private = [
+            f"📋 持股提醒 {now:%H:%M}（只有你收到）",
+            "收盤 13:30 前還來得及處理：",
+            "━━━━━━━━━━━━━━",
+        ] + hold_lines()
         ok = line_push.push("\n".join(private), share=False) and ok
     if not ok:
-        sys.exit(1)  # 讓 GitHub 顯示紅叉提醒你，但結果已經存好了
+        sys.exit(1)  # 讓 GitHub 顯示紅叉提醒你，但資料已經存好了
 
 if __name__ == "__main__":
     main()

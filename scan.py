@@ -77,8 +77,31 @@ def chips_text(ch):
     return "、".join(parts)
 
 
-def add_context(item, side, ch, sec, sec_rank):
-    """把籌碼、類股加進檢核表和分數。"""
+def short_warnings(ch, cover):
+    """組裝空方強制回補日與全市場券源警語（保留在名單裡，以紅字警語呈現）。"""
+    warns = []
+    if cover:
+        c_md = cover["cover_date"][5:].replace("-", "/")
+        e_md = cover["end_date"][5:].replace("-", "/")
+        reason = cover.get("reason") or "停券回補"
+        if cover.get("active"):
+            warns.append(f"🔴 停券中（最後回補 {c_md}～{e_md}，{reason}）")
+        elif cover.get("days_left", 999) <= config.SHORT_COVER_WARN_DAYS:
+            warns.append(f"🔴 {c_md} 強制回補（剩 {cover['days_left']} 天，{reason}）")
+    if ch and ch.get("margin_bal") is not None:
+        m_bal = ch["margin_bal"]
+        s_bal = ch.get("short_bal") or 0
+        avail = ch.get("short_avail")
+        ratio = ch.get("short_ratio")
+        if avail is not None and avail < config.SHORT_AVAIL_WARN:
+            warns.append(f"🔴 全市場可空餘額僅 {avail:,} 張（資 {m_bal:,}／券 {s_bal:,}），可能無券可空")
+        elif ratio is not None and ratio >= config.SHORT_RATIO_WARN:
+            warns.append(f"🔴 券資比 {ratio:.1f}% 偏高（資 {m_bal:,}／券 {s_bal:,}），注意標借／軋空")
+    return warns
+
+
+def add_context(item, side, ch, sec, sec_rank, cover=None):
+    """把籌碼、類股、融券回補與券源風險加進檢核表和分數。"""
     extra = 0
     if ch:
         inst = ch["foreign"] + ch["trust"]
@@ -88,6 +111,27 @@ def add_context(item, side, ch, sec, sec_rank):
         extra -= 3 if hot else 0
         item["checks"].append({"step": "籌碼", "ok": bool(good), "text": chips_text(ch)
                                + ("（融資大增，散戶追價）" if hot and side == "long" else "")})
+    if side == "short":
+        warns = short_warnings(ch, cover)
+        if warns:
+            item["short_warn"] = warns
+        if cover:
+            item["short_cover"] = cover
+        if ch and ch.get("short_avail") is not None:
+            item["short_avail"] = ch["short_avail"]
+            item["short_ratio"] = ch.get("short_ratio")
+        if warns:
+            item["checks"].append({"step": "融券風險", "ok": False,
+                                   "text": "；".join(w.lstrip("🔴 ") for w in warns)})
+        else:
+            info_parts = []
+            if ch and ch.get("short_avail") is not None:
+                info_parts.append(f"全市場可空參考 {ch['short_avail']:,} 張")
+            if cover:
+                c_md = cover["cover_date"][5:].replace("-", "/")
+                info_parts.append(f"最近回補 {c_md}（剩 {cover['days_left']} 天）")
+            if info_parts:
+                item["checks"].append({"step": "融券參考", "ok": True, "text": "、".join(info_parts)})
     if sec:
         rank, n = sec_rank.get(sec, (None, None))
         if rank:
@@ -147,9 +191,10 @@ def record(a, base, res, rs, ch, sec, sec_rank, basic_ok):
 
 def screen(df, last_date, short_ok=None, ctx=None):
     """short_ok：每個市場 {代號: 能不能融券}；某市場是 None 代表抓不到、不過濾。
-    ctx：{"chips": 籌碼摘要, "industry": 產業對照, "held": 持股代號}，都可以沒有。"""
+    ctx：{"chips": 籌碼摘要, "industry": 產業對照, "held": 持股代號, "short_cover": 停券預告}，都可以沒有。"""
     ctx = ctx or {}
     chips, industry, held = ctx.get("chips") or {}, ctx.get("industry") or {}, set(ctx.get("held") or [])
+    short_cover = ctx.get("short_cover") or {}
     exclude = load_exclude()
     df = df.sort_values(["code", "date"])
     rs = rs_rank(df, last_date)
@@ -174,7 +219,7 @@ def screen(df, last_date, short_ok=None, ctx=None):
             print(f"{code} 判斷錯誤：{type(e).__name__} {e}")
             continue
         base = {"code": code, "name": last["name"], "market": last["market"]}
-        ch, sec = chips.get(code), industry.get(code)
+        ch, sec, cover = chips.get(code), industry.get(code), short_cover.get(code)
         table = (short_ok or {}).get(last["market"])
         can_short = None if table is None else bool(table.get(code, False))
         if res["short"] and can_short is False:
@@ -182,13 +227,20 @@ def screen(df, last_date, short_ok=None, ctx=None):
             res["short"] = None
         for x in [res["long"], res["short"]] + res["excluded"]:
             if x:
-                add_context(x, x["side"], ch, sec, sec_rank)
+                add_context(x, x["side"], ch, sec, sec_rank, cover=cover)
         out["records"][code] = record(a, base, res, r, ch, sec, sec_rank, basic_ok)
         if code in held:
             out["analyses"][code] = a
         if not basic_ok:
             continue
         conf = [x for x in conf if not (x["side"] == "short" and can_short is False)]
+        for x in conf:
+            if x["side"] == "short":
+                warns = short_warnings(ch, cover)
+                if warns:
+                    x["short_warn"] = warns
+                if cover:
+                    x["short_cover"] = cover
         for slot in ("long", "short"):
             if res[slot]:
                 out[slot].append({**base, **res[slot]})
@@ -217,22 +269,13 @@ def _n(x):
 
 
 def message(res, mkt, last_date, short_ok=None, hold_lines=None):
+    """晚間選股摘要（融資維持率／VIX 整合於隔日 13:00 收盤前確認一併推播）。"""
     lines = [f"📊 {last_date:%m/%d} 收盤選股"]
     sides = ("long", "short")
     if mkt:
-        lines.append(f"大盤 {_n(mkt['close'])}（{mkt['chg_pct']:+.2f}%）｜{mkt['label']}")
-        lines.append(f"月線 {_n(mkt['ma20'])} {mkt['ma20_dir']}｜建議資金 {mkt['capital']}")
-        mg = mkt.get("margin")
-        if mg:
-            chg = "" if mg["chg5"] is None else f"5 日 {mg['chg5']:+,.0f} 億"
-            lines.append(f"融資 {mg['amt']:,.0f} 億（{chg}{'・過熱' if mg['hot'] else ''}）"
-                         + (f"｜維持率 {mg['maint']:.1f}%" if mg.get("maint") else "")
-                         + (f"｜VIX {mg['vix']:.2f}" if mg.get("vix") is not None else "")
-                         + (f"｜{mg['washout']}" if mg.get("washout") else "")
-                         + (f"｜{mg['date'][5:].replace('-', '/')} 資料" if mg["date"] != f"{last_date:%Y-%m-%d}" else ""))
-            lines.append(f"{'🟢' if mg['level'] == 'good' else '🔴' if mg['level'] == 'bad' else '🟡' if mg['level'] == 'warn' else '⚪'} {mg['verdict']}")
+        lines.append(f"大盤 {_n(mkt['close'])}（{mkt['chg_pct']:+.2f}%）｜{mkt['label']}｜建議資金 {mkt['capital']}")
         sides = [s for s in sides if mkt[f"allow_{s}"]]
-        lines.append("今天只推" + ("多方" if sides == ["long"] else "空方" if sides == ["short"] else "多空" if sides else "觀望")
+        lines.append("明天環境：只推" + ("多方" if sides == ["long"] else "空方" if sides == ["short"] else "多空" if sides else "觀望")
                      + ("（大盤在月線下，多方只做短線）" if mkt.get("long_counter") and "long" in sides else "")
                      + (f"（維持率低於 {config.SHORT_MIN_MAINT:.0f}%，停推空方防軋空）" if mkt.get("short_blocked_maint") else ""))
     for side in sides:
@@ -259,6 +302,8 @@ def message(res, mkt, last_date, short_ok=None, hold_lines=None):
             lines.append(f"  收{_n(r['close'])}→收盤要{arrow}{_n(r['trigger'])}（{r['gap_pct']:.1f}%）{vol}")
             st = r["stop"]
             lines.append(f"  停損{_n(st.get('use') or st['fixed'])}" + (f"（{st['method']}）" if st.get("method") else ""))
+            for w in r.get("short_warn") or []:
+                lines.append(f"  {w}")
         if len(items) > config.LINE_TOP_N:
             lines.append(f"…其餘 {len(items) - config.LINE_TOP_N} 檔看網頁")
     conf = [r for r in res["confirmed"] if not mkt or mkt[f"allow_{r['side']}"]]
@@ -268,6 +313,8 @@ def message(res, mkt, last_date, short_ok=None, hold_lines=None):
             side = "多" if r["side"] == "long" else "空"
             lines.append(f"✅{r['code']} {r['name']} {side}・{r['title']} 收{_n(r['close'])}（{r['chg_pct']:+.1f}%）"
                          f" 停損{_n(r['stop'].get('use') or r['stop']['fixed'])}")
+            for w in r.get("short_warn") or []:
+                lines.append(f"  {w}")
     lines += hold_lines or []
     url = line_push.dashboard_url()
     if url:
@@ -287,6 +334,33 @@ def write_records(records, last_date):
         with open(os.path.join(folder, f"{k}.json"), "w", encoding="utf-8") as f:
             json.dump({"date": last_date.strftime("%Y-%m-%d"), "stocks": stocks}, f, ensure_ascii=False,
                       separators=(",", ":"))
+
+
+def _apply_cover_to_advice(ev, cover):
+    """空單持股若接近強制回補日，升級或附註回補警語。"""
+    if not cover:
+        return ev
+    if not cover.get("active") and cover.get("days_left", 999) > config.SHORT_COVER_HOLD_DAYS:
+        return ev
+    c_md = cover["cover_date"][5:].replace("-", "/")
+    reason = cover.get("reason") or "停券回補"
+    if cover.get("active"):
+        lv, txt = "出場", f"停券中（最後回補 {c_md}，{reason}），務必確認已回補"
+    elif cover["days_left"] <= 3:
+        lv, txt = "出場", f"強制回補倒數 {cover['days_left']} 天（{c_md}，{reason}），收盤前務必回補"
+    else:
+        lv, txt = "警示", f"{c_md} 強制回補（剩 {cover['days_left']} 天，{reason}），留意回補日"
+    lv_idx = holdings.LEVELS.index(lv)
+    cur_idx = holdings.LEVELS.index(ev["level"])
+    if lv_idx > cur_idx:
+        ev["notes"] = [ev["text"]] + list(ev.get("notes") or [])
+        ev["level"] = lv
+        ev["text"] = txt
+    elif lv_idx == cur_idx:
+        ev["text"] = f"{txt}；{ev['text']}"
+    else:
+        ev["notes"] = [txt] + list(ev.get("notes") or [])
+    return ev
 
 
 def main():
@@ -330,6 +404,11 @@ def main():
     markets = df[df["date"] == last_date].set_index("code")["market"].to_dict()
     short_ok = data.shortable_from(chips, markets)
     try:
+        short_cover = data.fetch_short_cover(last_date.date())
+    except Exception as e:  # noqa: BLE001
+        print(f"停券預告表抓不到，這次不標註回補日：{type(e).__name__} {e}")
+        short_cover = {}
+    try:
         industry = data.update_industry(today)
     except Exception as e:  # noqa: BLE001
         print(f"產業分類有問題，這次不排類股：{e}")
@@ -354,7 +433,12 @@ def main():
             print(f"除權息還原失敗，這次改用未還原股價：{type(e).__name__} {e}")
 
     held = holdings.fetch()  # 沒設定持股功能 → None
-    ctx = {"chips": data.chips_summary(chips), "industry": industry, "held": [h["code"] for h in held or []]}
+    ctx = {
+        "chips": data.chips_summary(chips),
+        "industry": industry,
+        "held": [h["code"] for h in held or []],
+        "short_cover": short_cover,
+    }
     res = screen(df_use, last_date, short_ok, ctx)
     if mkt and mkt.get("long_counter"):  # 大盤在月線下還推的多方：只做短線
         for r in res["long"] + [x for x in res["confirmed"] if x["side"] == "long"]:
@@ -369,7 +453,10 @@ def main():
             if a is None:
                 continue  # 今天沒交易（停牌等）
             try:
-                advice.append(holdings.evaluate(a, h))
+                ev = holdings.evaluate(a, h)
+                if h.get("side") == "short":
+                    ev = _apply_cover_to_advice(ev, short_cover.get(h["code"]))
+                advice.append(ev)
             except Exception as e:  # noqa: BLE001
                 print(f"持股 {h['code']} 判斷錯誤：{type(e).__name__} {e}")
         holdings.save_advice(advice)  # 輸入「持股」時顯示；晚上推播不放持股
@@ -382,6 +469,7 @@ def main():
         "market": mkt,
         "titles": TITLES,
         "short_checked": {k: v is not None for k, v in short_ok.items()},
+        "short_cover": short_cover,
         **res,
     }
     with open(OUT, "w", encoding="utf-8") as f:

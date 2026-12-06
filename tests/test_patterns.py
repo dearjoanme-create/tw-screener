@@ -430,8 +430,11 @@ def test_margin_status():
     assert mg_low["washout"] == "清洗充分（VIX已回落）" and mg_low["low_maint"] is True, mg_low
     market.apply_margin_filter(mkt_bear, mg_low)
     assert mkt_bear["allow_short"] is False and mkt_bear["short_blocked_maint"] is True, mkt_bear
+    import check
     msg = scan.message({"long": [], "short": [], "confirmed": []}, mkt_bear, days[-1])
-    assert "維持率 152.0%" in msg and "VIX 42.00" in msg and "清洗充分（VIX已回落）" in msg and "停推空方防軋空" in msg, msg
+    assert "停推空方防軋空" in msg and "維持率 152.0%" not in msg, msg
+    mb = "\n".join(check.market_block(mkt_bear, days[-1].strftime("%Y-%m-%d")))
+    assert "維持率 152.0%" in mb and "VIX 42.00" in mb and "清洗充分（VIX已回落）" in mb and "停推空方防軋空" in mb, mb
     print("大盤融資、台指 VIX、洗盤判讀與低維持率擋空濾網 OK")
 
 

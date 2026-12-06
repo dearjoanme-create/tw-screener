@@ -51,6 +51,7 @@
   .back { color:var(--warn); background:var(--warn-bg); }
   .no { color:var(--mute); background:var(--no-bg); font-weight:500; }
   .why { margin-top:6px; color:var(--warn); font-size:12.5px; }
+  .danger { margin-top:6px; padding:6px 10px; border-radius:8px; background:var(--up-bg); color:var(--up); font-size:12.5px; font-weight:600; }
   .live { margin-top:8px; font-size:13px; }
   .empty { padding:24px; text-align:center; color:var(--mute); background:var(--card); border-radius:14px; border:1px solid var(--line); }
   footer { color:var(--mute); font-size:12px; padding-bottom:32px; }
@@ -141,6 +142,8 @@ function card(r, mode, live) {
        + (s.miss && s.miss.length ? `<span class="small">｜${esc(s.miss.join("、"))}</span>` : "")
        + (s.note ? `<span class="small">｜參考：${esc(s.note)}</span>` : "") + `</div>`;
   }
+  const sw = (r.short_warn && r.short_warn.length)
+    ? `<div class="danger">${r.short_warn.map(w => esc(w)).join("<br>")}</div>` : "";
   const why = mode === "excluded" && r.why ? `<div class="why">✗ ${esc(r.why.join("；"))}</div>` : "";
   return `<div class="card">
     <div class="row"><div>${sideTag} <span class="code">${esc(r.code)}</span> <span class="name">${esc(r.name)}・${mk}</span></div>
@@ -148,7 +151,7 @@ function card(r, mode, live) {
     <div class="row"><span class="title">${esc(r.title)}</span><span class="small">${esc(r.position)}・${esc(r.trend)}${r.sector ? "・" + esc(r.sector) : ""}${r.rs != null ? "・強度 " + r.rs : ""}</span></div>
     <div class="small">${esc(r.note)}</div>
     <div class="nums">${nums}</div>
-    ${why}${lv}
+    ${sw}${why}${lv}
     <div class="checks">${chks}</div>
   </div>`;
 }

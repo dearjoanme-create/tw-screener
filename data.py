@@ -460,7 +460,12 @@ def chips_summary(chips, n=5):
             else:
                 break
         m = g["margin"].dropna()
+        s = g["short"].dropna() if "short" in g.columns else pd.Series(dtype=float)
         mchg = (m.iloc[-1] / m.iloc[0] - 1) if len(m) >= 2 and m.iloc[0] > 0 else None
+        m_bal = int(round(float(m.iloc[-1]))) if len(m) else None
+        s_bal = int(round(float(s.iloc[-1]))) if len(s) else None
+        avail = max(0, m_bal - (s_bal or 0)) if m_bal is not None else None
+        s_ratio = round((s_bal or 0) / m_bal * 100, 1) if (m_bal is not None and m_bal > 0 and s_bal is not None) else None
         out[code] = {
             "days": int(len(g)),
             "foreign": round(float(g["foreign"].fillna(0).sum()), 1),
@@ -468,7 +473,135 @@ def chips_summary(chips, n=5):
             "total": round(float(g["total"].fillna(0).sum()), 1),
             "streak": streak,              # 三大法人連續買超（正）／賣超（負）幾天
             "margin_chg": None if mchg is None else round(float(mchg), 3),
+            "margin_bal": m_bal,           # 最新融資餘額（張）
+            "short_bal": s_bal,            # 最新融券餘額（張）
+            "short_avail": avail,          # 全市場參考可空餘額（融資 − 融券，張）
+            "short_ratio": s_ratio,        # 券資比（%）
         }
+    return out
+
+
+# ------------------------------------------------------------------
+# 融券停券預告表（最後回補日：上市 BFI84U ＋ 上櫃 tpex_margin_trading_term）
+# ------------------------------------------------------------------
+def _parse_roc_date(val):
+    """解析民國日期（115.12.02 / 115/12/02 / 1151202）或西元 YYYY-MM-DD → dt.date。"""
+    s = str(val or "").strip()
+    if not s:
+        return None
+    m = re.match(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$", s)
+    if m:
+        try:
+            return dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    m = re.match(r"^(\d{2,3})[-/.](\d{1,2})[-/.](\d{1,2})$", s)
+    if m:
+        try:
+            return dt.date(int(m.group(1)) + 1911, int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    digits = re.sub(r"\D", "", s)
+    if len(digits) in (6, 7):
+        y, mo, da = int(digits[:-4]) + 1911, int(digits[-4:-2]), int(digits[-2:])
+        try:
+            return dt.date(y, mo, da)
+        except ValueError:
+            return None
+    return None
+
+
+def _merge_cover(out, code, start_d, end_d, reason, ref_date):
+    """將單筆停券預告併入 out，只保留尚未過期（end_d >= ref_date）且最近的一筆。"""
+    code = str(code or "").strip()
+    if not code or start_d is None:
+        return
+    end_d = end_d or start_d
+    if end_d < ref_date:
+        return
+    days_left = max(0, (start_d - ref_date).days)
+    active = start_d <= ref_date <= end_d
+    rec = {
+        "cover_date": start_d.isoformat(),
+        "end_date": end_d.isoformat(),
+        "reason": str(reason or "").strip() or "停券回補",
+        "days_left": int(days_left),
+        "active": bool(active),
+    }
+    prev = out.get(code)
+    if prev is None or rec["cover_date"] < prev["cover_date"]:
+        out[code] = rec
+
+
+def parse_short_cover_twse(payload, ref_date=None):
+    """解析證交所 BFI84U（rwd JSON 或 OpenAPI list）→ {代號: {cover_date, end_date, reason, days_left, active}}。"""
+    ref = ref_date or dt.date.today()
+    out = {}
+    if isinstance(payload, list):
+        for r in payload:
+            _merge_cover(out, r.get("Code"), _parse_roc_date(r.get("StartDate")),
+                         _parse_roc_date(r.get("EndDate")), r.get("Reason"), ref)
+        return out
+    if isinstance(payload, dict) and payload.get("stat") in (None, "OK"):
+        for r in payload.get("data") or []:
+            if len(r) >= 4:
+                _merge_cover(out, r[0], _parse_roc_date(r[2]), _parse_roc_date(r[3]),
+                             r[4] if len(r) > 4 else "", ref)
+    return out
+
+
+def parse_short_cover_tpex(rows, ref_date=None):
+    """解析櫃買中心 tpex_margin_trading_term OpenAPI list → {代號: {...}}。"""
+    ref = ref_date or dt.date.today()
+    out = {}
+    if not isinstance(rows, list):
+        return out
+    for r in rows:
+        code = r.get("SecuritiesCompanyCode") or r.get("Code")
+        sd = _parse_roc_date(r.get("ShortSaleSuspensionStartDate") or r.get("StartDate"))
+        ed = _parse_roc_date(r.get("ShortSaleSuspensionEndDate") or r.get("EndDate"))
+        _merge_cover(out, code, sd, ed, r.get("Reason"), ref)
+    return out
+
+
+def fetch_short_cover_twse(ref_date=None):
+    ref = ref_date or dt.date.today()
+    for url in (
+        "https://www.twse.com.tw/rwd/zh/marginTrading/BFI84U?response=json",
+        "https://openapi.twse.com.tw/v1/exchangeReport/BFI84U",
+    ):
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=20)
+            if r.status_code == 200:
+                got = parse_short_cover_twse(r.json(), ref)
+                if got:
+                    return got
+        except Exception:  # noqa: BLE001
+            continue
+    return {}
+
+
+def fetch_short_cover_tpex(ref_date=None):
+    ref = ref_date or dt.date.today()
+    try:
+        r = requests.get("https://www.tpex.org.tw/openapi/v1/tpex_margin_trading_term",
+                         headers=HEADERS, timeout=TPEX_TIMEOUT)
+        if r.status_code == 200:
+            return parse_short_cover_tpex(r.json(), ref)
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
+
+
+def fetch_short_cover(ref_date=None):
+    """抓上市＋上櫃融券停券預告表（最後回補日）。抓不到回傳空 dict，不影響選股。"""
+    ref = ref_date or dt.date.today()
+    out = {}
+    for src in (fetch_short_cover_twse(ref), fetch_short_cover_tpex(ref)):
+        for code, rec in src.items():
+            prev = out.get(code)
+            if prev is None or rec["cover_date"] < prev["cover_date"]:
+                out[code] = rec
     return out
 
 

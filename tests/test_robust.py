@@ -305,6 +305,66 @@ def test_backtest_sheet_export():
     print("回測試算表匯出格式與公式 OK")
 
 
+def test_short_cover_and_availability():
+    import scan
+
+    ref = dt.date(2026, 12, 4)
+    # 證交所 BFI84U rwd 格式（含停券中、近期、過期）
+    twse_rwd = {
+        "stat": "OK",
+        "data": [
+            ["2330", "台積電", "115.12.02", "115.12.07", "除息"],
+            ["2630", "亞航", "115.12.12", "115.12.17", "股東會"],
+            ["1101", "台泥", "115.11.20", "115.11.25", "除權息"],  # 已過期
+        ],
+    }
+    c_twse = data.parse_short_cover_twse(twse_rwd, ref)
+    assert "1101" not in c_twse
+    assert c_twse["2330"]["active"] is True and c_twse["2330"]["cover_date"] == "2026-12-02"
+    assert c_twse["2630"]["active"] is False and c_twse["2630"]["days_left"] == 8
+
+    # 證交所 OpenAPI 7 碼民國日＋櫃買中心 tpex_margin_trading_term
+    c_open = data.parse_short_cover_twse(
+        [{"Code": "2317", "StartDate": "1151210", "EndDate": "1151215", "Reason": "除息"}], ref
+    )
+    assert c_open["2317"]["cover_date"] == "2026-12-10" and c_open["2317"]["days_left"] == 6
+    c_tpex = data.parse_short_cover_tpex(
+        [{"SecuritiesCompanyCode": "6190", "ShortSaleSuspensionStartDate": "1151215",
+          "ShortSaleSuspensionEndDate": "1151218", "Reason": ""}], ref
+    )
+    assert c_tpex["6190"]["cover_date"] == "2026-12-15" and c_tpex["6190"]["reason"] == "停券回補"
+
+    # chips_summary 應帶出融資／融券餘額、可空參考餘額、券資比
+    chips_df = pd.DataFrame([
+        {"date": "2026-12-03", "code": "2630", "foreign": -10, "trust": 0, "dealer": 0, "total": -10,
+         "margin": 80.0, "short": 50.0, "short_ok": 1},
+        {"date": "2026-12-04", "code": "2630", "foreign": -20, "trust": 0, "dealer": 0, "total": -20,
+         "margin": 80.0, "short": 55.0, "short_ok": 1},
+    ])
+    cs = data.chips_summary(chips_df)["2630"]
+    assert cs["margin_bal"] == 80 and cs["short_bal"] == 55 and cs["short_avail"] == 25
+    assert cs["short_ratio"] == 68.8
+
+    # 空方候選股保留在名單、附帶紅字警語；晚間訊息不重複大盤融資段
+    warns = scan.short_warnings(cs, c_twse["2630"])
+    assert any("12/12 強制回補" in w for w in warns) and any("可空餘額僅 25 張" in w for w in warns)
+    ev = {"level": "續抱", "text": "沒有碰到停損，續抱", "notes": []}
+    ev2 = scan._apply_cover_to_advice(ev, {"cover_date": "2026-12-06", "end_date": "2026-12-10",
+                                           "reason": "除息", "days_left": 2, "active": False})
+    assert ev2["level"] == "出場" and "強制回補倒數 2 天" in ev2["text"]
+
+    msg = scan.message(
+        {"long": [], "short": [], "confirmed": []},
+        {"close": 40963.46, "chg_pct": -2.57, "label": "空頭確認", "capital": "4 成",
+         "allow_long": True, "allow_short": False,
+         "margin": {"amt": 4369.81, "chg5": 68.1, "hot": False, "maint": 169.67, "vix": 42.77,
+                    "washout": "清洗充分", "verdict": "做多偏有利", "level": "good", "date": "2026-12-04"}},
+        dt.date(2026, 12, 4),
+    )
+    assert "維持率 169.7%" not in msg  # 晚間不推融資維持率（整合於隔天 13:00）
+    print("停券預告表、券源餘額與警語 OK")
+
+
 if __name__ == "__main__":
     test_yahoo_parser()
     test_backfill_uses_yahoo_for_otc_history()
@@ -315,6 +375,7 @@ if __name__ == "__main__":
     test_save_precision_and_exrights()
     test_vix_and_full_market_maint()
     test_backtest_sheet_export()
+    test_short_cover_and_availability()
     print("\n穩定性測試通過 ✅")
 
 
