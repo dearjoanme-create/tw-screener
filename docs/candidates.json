@@ -1,7 +1,7 @@
 {
  "version": 2,
  "data_date": "2026-12-04",
- "generated_at": "2026-12-06 11:56",
+ "generated_at": "2026-12-06 14:00",
  "market": {
   "date": "2026-12-04",
   "close": 40963.46,
@@ -51,6 +51,792 @@
  "short_checked": {
   "tse": true,
   "otc": true
+ },
+ "short_cover": {
+  "00400A": {
+   "cover_date": "2026-12-02",
+   "end_date": "2026-12-07",
+   "reason": "分配收益",
+   "days_left": 0,
+   "active": true
+  },
+  "00401A": {
+   "cover_date": "2026-12-08",
+   "end_date": "2026-12-11",
+   "reason": "分配收益",
+   "days_left": 4,
+   "active": false
+  },
+  "00404A": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00710B": {
+   "cover_date": "2026-12-11",
+   "end_date": "2026-12-16",
+   "reason": "分配收益",
+   "days_left": 7,
+   "active": false
+  },
+  "00711B": {
+   "cover_date": "2026-12-11",
+   "end_date": "2026-12-16",
+   "reason": "分配收益",
+   "days_left": 7,
+   "active": false
+  },
+  "00712": {
+   "cover_date": "2026-12-11",
+   "end_date": "2026-12-16",
+   "reason": "分配收益",
+   "days_left": 7,
+   "active": false
+  },
+  "00713": {
+   "cover_date": "2026-12-15",
+   "end_date": "2026-12-18",
+   "reason": "分配收益",
+   "days_left": 11,
+   "active": false
+  },
+  "00728": {
+   "cover_date": "2026-12-14",
+   "end_date": "2026-12-17",
+   "reason": "分配收益",
+   "days_left": 10,
+   "active": false
+  },
+  "00730": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00881": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00896": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00900": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00907": {
+   "cover_date": "2026-12-17",
+   "end_date": "2026-12-22",
+   "reason": "分配收益",
+   "days_left": 13,
+   "active": false
+  },
+  "00915": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00918": {
+   "cover_date": "2026-12-14",
+   "end_date": "2026-12-17",
+   "reason": "分配收益",
+   "days_left": 10,
+   "active": false
+  },
+  "00919": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00921": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00926": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00929": {
+   "cover_date": "2026-12-11",
+   "end_date": "2026-12-16",
+   "reason": "分配收益",
+   "days_left": 7,
+   "active": false
+  },
+  "00934": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00936": {
+   "cover_date": "2026-12-09",
+   "end_date": "2026-12-14",
+   "reason": "分配收益",
+   "days_left": 5,
+   "active": false
+  },
+  "00940": {
+   "cover_date": "2026-12-04",
+   "end_date": "2026-12-09",
+   "reason": "分配收益",
+   "days_left": 0,
+   "active": true
+  },
+  "00943": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00944": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00945B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00952": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00961": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00962": {
+   "cover_date": "2026-12-09",
+   "end_date": "2026-12-14",
+   "reason": "分配收益",
+   "days_left": 5,
+   "active": false
+  },
+  "00963": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00964": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00971": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00972": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "009802": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "009803": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "009809": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00981A": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00981T": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00982D": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00983D": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00991B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "00999A": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "分配收益",
+   "days_left": 6,
+   "active": false
+  },
+  "1707": {
+   "cover_date": "2026-12-23",
+   "end_date": "2026-12-29",
+   "reason": "除息",
+   "days_left": 19,
+   "active": false
+  },
+  "1817": {
+   "cover_date": "2026-12-15",
+   "end_date": "2026-12-18",
+   "reason": "除息",
+   "days_left": 11,
+   "active": false
+  },
+  "2236": {
+   "cover_date": "2026-12-07",
+   "end_date": "2026-12-10",
+   "reason": "除權息",
+   "days_left": 3,
+   "active": false
+  },
+  "2330": {
+   "cover_date": "2026-12-04",
+   "end_date": "2026-12-09",
+   "reason": "除息",
+   "days_left": 0,
+   "active": true
+  },
+  "3040": {
+   "cover_date": "2026-12-11",
+   "end_date": "2026-12-16",
+   "reason": "除息",
+   "days_left": 7,
+   "active": false
+  },
+  "4414": {
+   "cover_date": "2026-12-02",
+   "end_date": "2026-12-07",
+   "reason": "除息",
+   "days_left": 0,
+   "active": true
+  },
+  "4912": {
+   "cover_date": "2026-12-02",
+   "end_date": "2026-12-07",
+   "reason": "除息",
+   "days_left": 0,
+   "active": true
+  },
+  "6108": {
+   "cover_date": "2026-12-04",
+   "end_date": "2026-12-09",
+   "reason": "減資",
+   "days_left": 0,
+   "active": true
+  },
+  "6141": {
+   "cover_date": "2026-12-04",
+   "end_date": "2026-12-04",
+   "reason": "減資",
+   "days_left": 0,
+   "active": true
+  },
+  "6277": {
+   "cover_date": "2026-12-02",
+   "end_date": "2026-12-07",
+   "reason": "除息",
+   "days_left": 0,
+   "active": true
+  },
+  "6438": {
+   "cover_date": "2026-12-04",
+   "end_date": "2026-12-09",
+   "reason": "除息",
+   "days_left": 0,
+   "active": true
+  },
+  "6657": {
+   "cover_date": "2026-12-04",
+   "end_date": "2026-12-04",
+   "reason": "現金增資",
+   "days_left": 0,
+   "active": true
+  },
+  "6994": {
+   "cover_date": "2026-12-07",
+   "end_date": "2026-12-10",
+   "reason": "除息",
+   "days_left": 3,
+   "active": false
+  },
+  "8070": {
+   "cover_date": "2026-12-11",
+   "end_date": "2026-12-16",
+   "reason": "除息",
+   "days_left": 7,
+   "active": false
+  },
+  "00687B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00697B": {
+   "cover_date": "2026-12-15",
+   "end_date": "2026-12-18",
+   "reason": "停券回補",
+   "days_left": 11,
+   "active": false
+  },
+  "00740B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00741B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00751B": {
+   "cover_date": "2026-12-15",
+   "end_date": "2026-12-18",
+   "reason": "停券回補",
+   "days_left": 11,
+   "active": false
+  },
+  "00764B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00772B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00773B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00777B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00778B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00779B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00781B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00787B": {
+   "cover_date": "2026-12-15",
+   "end_date": "2026-12-18",
+   "reason": "停券回補",
+   "days_left": 11,
+   "active": false
+  },
+  "00792B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00836B": {
+   "cover_date": "2026-12-17",
+   "end_date": "2026-12-22",
+   "reason": "停券回補",
+   "days_left": 13,
+   "active": false
+  },
+  "00840B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00853B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00856B": {
+   "cover_date": "2026-12-17",
+   "end_date": "2026-12-22",
+   "reason": "停券回補",
+   "days_left": 13,
+   "active": false
+  },
+  "00857B": {
+   "cover_date": "2026-12-17",
+   "end_date": "2026-12-22",
+   "reason": "停券回補",
+   "days_left": 13,
+   "active": false
+  },
+  "00859B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00862B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00863B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00890B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00933B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00937B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00942B": {
+   "cover_date": "2026-12-09",
+   "end_date": "2026-12-14",
+   "reason": "停券回補",
+   "days_left": 5,
+   "active": false
+  },
+  "00948B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00955": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00957B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00958B": {
+   "cover_date": "2026-12-17",
+   "end_date": "2026-12-22",
+   "reason": "停券回補",
+   "days_left": 13,
+   "active": false
+  },
+  "00967B": {
+   "cover_date": "2026-12-15",
+   "end_date": "2026-12-18",
+   "reason": "停券回補",
+   "days_left": 11,
+   "active": false
+  },
+  "00968B": {
+   "cover_date": "2026-12-15",
+   "end_date": "2026-12-18",
+   "reason": "停券回補",
+   "days_left": 11,
+   "active": false
+  },
+  "00970B": {
+   "cover_date": "2026-12-09",
+   "end_date": "2026-12-14",
+   "reason": "停券回補",
+   "days_left": 5,
+   "active": false
+  },
+  "00980B": {
+   "cover_date": "2026-12-09",
+   "end_date": "2026-12-14",
+   "reason": "停券回補",
+   "days_left": 5,
+   "active": false
+  },
+  "00980D": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00980T": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00981B": {
+   "cover_date": "2026-12-14",
+   "end_date": "2026-12-17",
+   "reason": "停券回補",
+   "days_left": 10,
+   "active": false
+  },
+  "00981D": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00982B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00985D": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00986D": {
+   "cover_date": "2026-12-11",
+   "end_date": "2026-12-16",
+   "reason": "停券回補",
+   "days_left": 7,
+   "active": false
+  },
+  "00988B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00989B": {
+   "cover_date": "2026-12-09",
+   "end_date": "2026-12-14",
+   "reason": "停券回補",
+   "days_left": 5,
+   "active": false
+  },
+  "00990B": {
+   "cover_date": "2026-12-17",
+   "end_date": "2026-12-22",
+   "reason": "停券回補",
+   "days_left": 13,
+   "active": false
+  },
+  "00992B": {
+   "cover_date": "2026-12-10",
+   "end_date": "2026-12-15",
+   "reason": "停券回補",
+   "days_left": 6,
+   "active": false
+  },
+  "00998A": {
+   "cover_date": "2026-12-11",
+   "end_date": "2026-12-16",
+   "reason": "停券回補",
+   "days_left": 7,
+   "active": false
+  },
+  "5278": {
+   "cover_date": "2026-12-14",
+   "end_date": "2026-12-17",
+   "reason": "停券回補",
+   "days_left": 10,
+   "active": false
+  },
+  "5483": {
+   "cover_date": "2026-12-29",
+   "end_date": "2027-01-04",
+   "reason": "停券回補",
+   "days_left": 25,
+   "active": false
+  },
+  "6021": {
+   "cover_date": "2026-12-11",
+   "end_date": "2026-12-16",
+   "reason": "停券回補",
+   "days_left": 7,
+   "active": false
+  },
+  "6121": {
+   "cover_date": "2026-12-17",
+   "end_date": "2026-12-22",
+   "reason": "停券回補",
+   "days_left": 13,
+   "active": false
+  },
+  "6488": {
+   "cover_date": "2026-12-22",
+   "end_date": "2026-12-28",
+   "reason": "停券回補",
+   "days_left": 18,
+   "active": false
+  },
+  "6548": {
+   "cover_date": "2026-12-11",
+   "end_date": "2026-12-16",
+   "reason": "停券回補",
+   "days_left": 7,
+   "active": false
+  },
+  "6596": {
+   "cover_date": "2026-12-04",
+   "end_date": "2026-12-09",
+   "reason": "停券回補",
+   "days_left": 0,
+   "active": true
+  },
+  "6725": {
+   "cover_date": "2026-12-07",
+   "end_date": "2026-12-10",
+   "reason": "停券回補",
+   "days_left": 3,
+   "active": false
+  },
+  "7715": {
+   "cover_date": "2026-12-04",
+   "end_date": "2026-12-09",
+   "reason": "停券回補",
+   "days_left": 0,
+   "active": true
+  },
+  "8299": {
+   "cover_date": "2026-12-09",
+   "end_date": "2026-12-14",
+   "reason": "停券回補",
+   "days_left": 5,
+   "active": false
+  },
+  "8942": {
+   "cover_date": "2026-12-04",
+   "end_date": "2026-12-09",
+   "reason": "停券回補",
+   "days_left": 0,
+   "active": true
+  }
  },
  "long": [
   {
@@ -1511,11 +2297,18 @@
      "text": "法人5日 -6,895張（外資 -6,883、投信 +0）、連賣5天、融資 +2%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 6,259 張"
+    },
+    {
      "step": "類股",
      "ok": true,
      "text": "造紙（倒數第 1／33 類）"
     }
    ],
+   "short_avail": 6259,
+   "short_ratio": 0.9,
    "sector": "造紙 倒數第 1"
   },
   {
@@ -1588,11 +2381,18 @@
      "text": "法人5日 -1,317張（外資 -1,321、投信 +1）、連賣3天、融資 +5%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 3,474 張"
+    },
+    {
      "step": "類股",
      "ok": true,
      "text": "化學（倒數第 3／33 類）"
     }
    ],
+   "short_avail": 3474,
+   "short_ratio": 0.1,
    "sector": "化學 倒數第 3"
   },
   {
@@ -1665,11 +2465,18 @@
      "text": "法人5日 -1,737張（外資 -1,684、投信 +0）、融資 +1%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 7,074 張"
+    },
+    {
      "step": "類股",
      "ok": true,
      "text": "橡膠（倒數第 8／33 類）"
     }
    ],
+   "short_avail": 7074,
+   "short_ratio": 0.6,
    "sector": "橡膠 倒數第 8"
   },
   {
@@ -1742,11 +2549,18 @@
      "text": "法人5日 -16,692張（外資 -17,998、投信 +1,439）、融資 +6%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 3,581 張"
+    },
+    {
      "step": "類股",
      "ok": true,
      "text": "金融保險（倒數第 7／33 類）"
     }
    ],
+   "short_avail": 3581,
+   "short_ratio": 0.1,
    "sector": "金融保險 倒數第 7"
   },
   {
@@ -1819,11 +2633,18 @@
      "text": "法人5日 -5,395張（外資 -7,943、投信 +2,032）、融資 +1%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 13,636 張"
+    },
+    {
      "step": "類股",
      "ok": false,
      "text": "電子通路（第 4 強／33 類）"
     }
    ],
+   "short_avail": 13636,
+   "short_ratio": 1.0,
    "sector": "電子通路 第 4 強"
   },
   {
@@ -1896,11 +2717,18 @@
      "text": "法人5日 +430張（外資 +385、投信 +78）、融資 -3%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 3,466 張"
+    },
+    {
      "step": "類股",
      "ok": true,
      "text": "化學（倒數第 3／33 類）"
     }
    ],
+   "short_avail": 3466,
+   "short_ratio": 2.0,
    "sector": "化學 倒數第 3"
   }
  ],
@@ -2368,6 +3196,11 @@
      "text": "法人5日 +767張（外資 -467、投信 +0）、融資 -0%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 32,590 張"
+    },
+    {
      "step": "類股",
      "ok": true,
      "text": "塑膠（倒數第 9／33 類）"
@@ -2376,6 +3209,8 @@
    "why": [
     "週線支撐 10.13 不到 5%"
    ],
+   "short_avail": 32590,
+   "short_ratio": 0.1,
    "sector": "塑膠 倒數第 9"
   },
   {
@@ -2608,6 +3443,11 @@
      "text": "法人5日 -13,197張（外資 +25,590、投信 -39,341）、融資 +69%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 1,094 張"
+    },
+    {
      "step": "類股",
      "ok": true,
      "text": "金融保險（倒數第 7／33 類）"
@@ -2616,6 +3456,8 @@
    "why": [
     "強度 75 太強，做空要弱勢股"
    ],
+   "short_avail": 1094,
+   "short_ratio": 4.8,
    "sector": "金融保險 倒數第 7"
   },
   {
@@ -2933,6 +3775,11 @@
      "text": "法人5日 -1,297張（外資 -1,287、投信 -2）、連賣4天、融資 -0%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 4,329 張"
+    },
+    {
      "step": "類股",
      "ok": false,
      "text": "光電（第 13 強／33 類）"
@@ -2941,6 +3788,8 @@
    "why": [
     "位階：末跌段不做"
    ],
+   "short_avail": 4329,
+   "short_ratio": 0.1,
    "sector": "光電 第 13 強"
   },
   {
@@ -3577,6 +4426,11 @@
      "text": "法人5日 -10,708張（外資 -12,350、投信 +2,016）、融資 -3%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 2,349 張"
+    },
+    {
      "step": "類股",
      "ok": true,
      "text": "金融保險（倒數第 7／33 類）"
@@ -3586,6 +4440,8 @@
     "週線支撐 13.77 不到 5%",
     "強度 52 太強，做空要弱勢股"
    ],
+   "short_avail": 2349,
+   "short_ratio": 0.0,
    "sector": "金融保險 倒數第 7"
   },
   {
@@ -3981,6 +4837,11 @@
      "text": "法人5日 -1,067張（外資 -1,067、投信 +0）、連賣5天、融資 +2%"
     },
     {
+     "step": "融券風險",
+     "ok": false,
+     "text": "12/07 強制回補（剩 3 天，除息）"
+    },
+    {
      "step": "類股",
      "ok": true,
      "text": "綠能環保（倒數第 2／33 類）"
@@ -3989,6 +4850,18 @@
    "why": [
     "位階：末跌段不做"
    ],
+   "short_warn": [
+    "🔴 12/07 強制回補（剩 3 天，除息）"
+   ],
+   "short_cover": {
+    "cover_date": "2026-12-07",
+    "end_date": "2026-12-10",
+    "reason": "除息",
+    "days_left": 3,
+    "active": false
+   },
+   "short_avail": 2728,
+   "short_ratio": 0.1,
    "sector": "綠能環保 倒數第 2"
   },
   {
@@ -4061,6 +4934,11 @@
      "text": "法人5日 -1,067張（外資 -1,067、投信 +0）、連賣5天、融資 +2%"
     },
     {
+     "step": "融券風險",
+     "ok": false,
+     "text": "12/07 強制回補（剩 3 天，除息）"
+    },
+    {
      "step": "類股",
      "ok": true,
      "text": "綠能環保（倒數第 2／33 類）"
@@ -4069,6 +4947,18 @@
    "why": [
     "位階：末跌段不做"
    ],
+   "short_warn": [
+    "🔴 12/07 強制回補（剩 3 天，除息）"
+   ],
+   "short_cover": {
+    "cover_date": "2026-12-07",
+    "end_date": "2026-12-10",
+    "reason": "除息",
+    "days_left": 3,
+    "active": false
+   },
+   "short_avail": 2728,
+   "short_ratio": 0.1,
    "sector": "綠能環保 倒數第 2"
   },
   {
@@ -4222,6 +5112,11 @@
      "text": "法人5日 -1,590張（外資 -5,474、投信 +4,710）、連賣3天、融資 -7%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 6,408 張"
+    },
+    {
      "step": "類股",
      "ok": false,
      "text": "通信網路（第 10 強／33 類）"
@@ -4230,6 +5125,8 @@
    "why": [
     "盤頭還沒跌破月線"
    ],
+   "short_avail": 6408,
+   "short_ratio": 2.8,
    "sector": "通信網路 第 10 強"
   },
   {
@@ -4542,6 +5439,11 @@
      "text": "法人5日 -11,495張（外資 -19,222、投信 +7,857）、融資 +6%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 6,388 張"
+    },
+    {
      "step": "類股",
      "ok": false,
      "text": "紡織纖維（第 14 強／33 類）"
@@ -4551,6 +5453,8 @@
     "週線支撐 24.22 不到 5%",
     "強度 59 太強，做空要弱勢股"
    ],
+   "short_avail": 6388,
+   "short_ratio": 0.5,
    "sector": "紡織纖維 第 14 強"
   },
   {
@@ -4623,6 +5527,11 @@
      "text": "法人5日 -2,038張（外資 +373、投信 -2,390）、融資 +16%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 570 張"
+    },
+    {
      "step": "類股",
      "ok": true,
      "text": "貿易百貨（倒數第 10／33 類）"
@@ -4632,6 +5541,8 @@
     "週線支撐 195.9 不到 5%",
     "強度 69 太強，做空要弱勢股"
    ],
+   "short_avail": 570,
+   "short_ratio": 0.5,
    "sector": "貿易百貨 倒數第 10"
   },
   {
@@ -5026,6 +5937,11 @@
      "text": "法人5日 -215張（外資 -15,322、投信 +14,914）、融資 +17%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 932 張"
+    },
+    {
      "step": "類股",
      "ok": true,
      "text": "食品（倒數第 15／33 類）"
@@ -5035,6 +5951,8 @@
     "週線支撐 72.6 不到 5%",
     "強度 87 太強，做空要弱勢股"
    ],
+   "short_avail": 932,
+   "short_ratio": 0.4,
    "sector": "食品 倒數第 15"
   },
   {
@@ -5430,6 +6348,11 @@
      "text": "法人5日 -3,057張（外資 -3,121、投信 +1）、連賣5天、融資 -1%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 3,333 張"
+    },
+    {
      "step": "類股",
      "ok": true,
      "text": "鋼鐵（倒數第 12／33 類）"
@@ -5439,6 +6362,8 @@
     "週線支撐 13.3 不到 5%",
     "強度 84 太強，做空要弱勢股"
    ],
+   "short_avail": 3333,
+   "short_ratio": 0.0,
    "sector": "鋼鐵 倒數第 12"
   },
   {
@@ -5511,6 +6436,11 @@
      "text": "法人5日 -7,752張（外資 -6,810、投信 -597）、融資 -3%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 19,162 張"
+    },
+    {
      "step": "類股",
      "ok": false,
      "text": "半導體（第 8 強／33 類）"
@@ -5520,6 +6450,8 @@
     "盤頭還沒跌破月線",
     "位階：末跌段不做"
    ],
+   "short_avail": 19162,
+   "short_ratio": 2.6,
    "sector": "半導體 第 8 強"
   },
   {
@@ -5835,6 +6767,11 @@
      "text": "法人5日 -12,921張（外資 -11,343、投信 -1,419）、連賣5天、融資 +1%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 2,938 張"
+    },
+    {
      "step": "類股",
      "ok": true,
      "text": "金融保險（倒數第 7／33 類）"
@@ -5844,6 +6781,8 @@
     "週線支撐 11.7 不到 5%",
     "強度 55 太強，做空要弱勢股"
    ],
+   "short_avail": 2938,
+   "short_ratio": 1.0,
    "sector": "金融保險 倒數第 7"
   },
   {
@@ -7046,6 +7985,11 @@
      "text": "法人5日 +251張（外資 +259、投信 +0）、融資 +0%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 7,330 張"
+    },
+    {
      "step": "類股",
      "ok": false,
      "text": "半導體（第 8 強／33 類）"
@@ -7055,6 +7999,8 @@
     "週線支撐 31.25 不到 5%",
     "強度 78 太強，做空要弱勢股"
    ],
+   "short_avail": 7330,
+   "short_ratio": 0.8,
    "sector": "半導體 第 8 強"
   },
   {
@@ -7127,6 +8073,11 @@
      "text": "法人5日 +1,436張（外資 +1,522、投信 +1）、融資 -1%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 15,332 張"
+    },
+    {
      "step": "類股",
      "ok": false,
      "text": "光電（第 13 強／33 類）"
@@ -7136,6 +8087,8 @@
     "盤頭還沒跌破月線",
     "位階：末跌段不做"
    ],
+   "short_avail": 15332,
+   "short_ratio": 0.5,
    "sector": "光電 第 13 強"
   },
   {
@@ -7208,6 +8161,11 @@
      "text": "法人5日 +428張（外資 +1,453、投信 -1,041）、融資 +3%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 9,475 張"
+    },
+    {
      "step": "類股",
      "ok": false,
      "text": "半導體（第 8 強／33 類）"
@@ -7217,6 +8175,8 @@
     "週線支撐 292.41 不到 5%",
     "位階：末跌段不做"
    ],
+   "short_avail": 9475,
+   "short_ratio": 0.6,
    "sector": "半導體 第 8 強"
   },
   {
@@ -7613,6 +8573,11 @@
      "text": "法人5日 +1,006張（外資 +1,012、投信 +0）、融資 +1%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 10,222 張"
+    },
+    {
      "step": "類股",
      "ok": false,
      "text": "電腦及週邊（第 16 強／33 類）"
@@ -7621,6 +8586,8 @@
    "why": [
     "位階：末跌段不做"
    ],
+   "short_avail": 10222,
+   "short_ratio": 0.4,
    "sector": "電腦及週邊 第 16 強"
   },
   {
@@ -7935,6 +8902,11 @@
      "text": "法人5日 -951張（外資 -3,162、投信 +2,206）、連賣5天、融資 +1%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 1,066 張"
+    },
+    {
      "step": "類股",
      "ok": false,
      "text": "電機機械（第 9 強／33 類）"
@@ -7944,6 +8916,8 @@
     "盤頭還沒跌破月線",
     "強度 93 太強，做空要弱勢股"
    ],
+   "short_avail": 1066,
+   "short_ratio": 5.6,
    "sector": "電機機械 第 9 強"
   },
   {
@@ -8261,6 +9235,11 @@
      "text": "法人5日 +240張（外資 +222、投信 +0）、融資 +0%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 3,021 張"
+    },
+    {
      "step": "類股",
      "ok": false,
      "text": "電子零組件（第 3 強／33 類）"
@@ -8270,6 +9249,8 @@
     "盤頭還沒跌破月線",
     "位階：末跌段不做"
    ],
+   "short_avail": 3021,
+   "short_ratio": 0.1,
    "sector": "電子零組件 第 3 強"
   },
   {
@@ -8342,6 +9323,11 @@
      "text": "法人5日 -250張（外資 -300、投信 +0）、融資 -1%"
     },
     {
+     "step": "融券參考",
+     "ok": true,
+     "text": "全市場可空參考 7,599 張"
+    },
+    {
      "step": "類股",
      "ok": false,
      "text": "電腦及週邊（第 16 強／33 類）"
@@ -8351,6 +9337,8 @@
     "盤頭還沒跌破月線",
     "強度 99 太強，做空要弱勢股"
    ],
+   "short_avail": 7599,
+   "short_ratio": 0.2,
    "sector": "電腦及週邊 第 16 強"
   },
   {
