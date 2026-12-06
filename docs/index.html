@@ -189,6 +189,7 @@ function render() {
       el.innerHTML = `<span>加權 <b>${fmt(m.close)}</b> ${m.chg_pct > 0 ? "+" : ""}${m.chg_pct}%</span>
         <span>${esc(m.label)}</span><span>月線 ${fmt(m.ma20)} ${esc(m.ma20_dir)}</span>
         <span class="cap">建議資金 ${esc(m.capital)}</span><span class="small">${push}</span>`
+        + (m.choppy ? `<span class="tag back">⚠️ 震盪雙巴${m.er != null ? `（ER ${m.er.toFixed(2)}）` : ""}建議減倉・多單改短線</span>` : "")
         + (m.margin ? `<span>融資 ${fmt(m.margin.amt)} 億${m.margin.chg5 != null ? `（5 日 ${m.margin.chg5 > 0 ? "+" : ""}${fmt(m.margin.chg5)}）` : ""}${m.margin.hot ? "・過熱" : ""}`
         + `${m.margin.maint != null ? `｜維持率 ${fmt(m.margin.maint)}%` : ""}`
         + `${m.margin.vix != null ? `｜VIX ${fmt(m.margin.vix)}` : ""}`

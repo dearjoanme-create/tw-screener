@@ -290,6 +290,10 @@ def market_block(mkt, data_date=""):
     if mkt.get("short_blocked_maint"):
         extra += f"\n⚠️ 維持率<{C.SHORT_MIN_MAINT:.0f}%，停推空方防軋空"
     out.append(f"環境：{env}{extra}")
+    if mkt.get("choppy"):
+        er_txt = f"（ER {mkt['er']:.2f}）" if mkt.get("er") is not None else ""
+        out.append(f"⚠️ 盤勢震盪雙巴{er_txt}")
+        out.append("建議減倉（2～3 槽）、多單改短線")
     return out
 
 

@@ -435,7 +435,21 @@ def test_margin_status():
     assert "停推空方防軋空" in msg and "維持率 152.0%" not in msg, msg
     mb = "\n".join(check.market_block(mkt_bear, days[-1].strftime("%Y-%m-%d")))
     assert "維持率 152.0%" in mb and "VIX 42.00" in mb and "清洗充分（VIX已回落）" in mb and "停推空方防軋空" in mb, mb
-    print("大盤融資、台指 VIX、洗盤判讀與低維持率擋空濾網 OK")
+
+    # 雙巴盤偵測（20 日效率比 ER < 0.25 且非四線多／空排）
+    chop_px = [100.0 + (4.0 if i % 2 == 0 else -4.0) for i in range(90)]
+    idx_chop = pd.DataFrame({"date": pd.bdate_range("2026-01-02", periods=90),
+                             "open": chop_px, "high": [p + 1 for p in chop_px],
+                             "low": [p - 1 for p in chop_px], "close": chop_px})
+    st_chop = market.status(idx_chop)
+    assert st_chop["choppy"] is True and st_chop["er"] < 0.25, st_chop
+    up_px = list(np.linspace(100.0, 150.0, 90))
+    idx_up = pd.DataFrame({"date": pd.bdate_range("2026-01-02", periods=90),
+                           "open": up_px, "high": [p + 1 for p in up_px],
+                           "low": [p - 1 for p in up_px], "close": up_px})
+    st_up = market.status(idx_up)
+    assert st_up["choppy"] is False and st_up["er"] >= 0.9, st_up
+    print("大盤融資、台指 VIX、洗盤判讀、低維持率擋空與雙巴偵測 OK")
 
 
 def test_alignment_and_stop_plan():

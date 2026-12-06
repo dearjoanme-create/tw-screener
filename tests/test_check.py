@@ -180,6 +180,7 @@ def test_market_margin_and_short_cover():
         "market": {
             "close": 40963.46, "chg_pct": -2.57, "label": "空頭確認", "capital": "4 成",
             "allow_long": True, "allow_short": True, "short_blocked_maint": False,
+            "er": 0.12, "choppy": True,
             "margin": {"amt": 4369.81, "chg5": 68.1, "hot": False, "maint": 169.67,
                        "vix": 42.77, "washout": "清洗充分", "verdict": "做多偏有利", "level": "good"},
         },
@@ -205,6 +206,7 @@ def test_market_margin_and_short_cover():
         print("\n--- 13:00 公開確認範例 ---\n" + pub)
         print("\n--- 13:00 私人庫存範例 ---\n" + priv)
         assert "大盤與籌碼" in pub and "維持率 169.7%" in pub and "VIX 42.77" in pub and "清洗充分" in pub
+        assert "盤勢震盪雙巴（ER 0.12）" in pub and "建議減倉（2～3 槽）、多單改短線" in pub
         assert "觸價單：≥ 81.9 券買市價" in pub
         assert check._tw_tick_ceil(101.2) == 101.5 and check._tw_tick_ceil(42.12) == 42.15
         assert "🔴 11/10 強制回補" in pub and "全市場可空餘額僅 40 張" in pub
