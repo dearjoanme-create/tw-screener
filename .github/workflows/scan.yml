@@ -8,6 +8,9 @@ on:
       force:
         description: "同一天重跑也推播"
         default: "true"
+      export_backtest:
+        description: "只將新版近一年回測寫入 Google 試算表（新版回測紀錄／新版統計，不推播 LINE）"
+        default: "false"
 
 permissions:
   contents: write
@@ -29,7 +32,14 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+      - name: 匯出新版回測到試算表
+        if: github.event_name == 'workflow_dispatch' && inputs.export_backtest == 'true'
+        env:
+          HOLDINGS_URL: ${{ secrets.HOLDINGS_URL }}
+          HOLDINGS_SECRET: ${{ secrets.HOLDINGS_SECRET }}
+        run: python backtest.py --export-sheet
       - name: 掃描並推播
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.export_backtest == 'true') }}
         env:
           HOLDINGS_URL: ${{ secrets.HOLDINGS_URL }}
           HOLDINGS_SECRET: ${{ secrets.HOLDINGS_SECRET }}
@@ -37,7 +47,7 @@ jobs:
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
         run: python scan.py ${{ (github.event_name == 'workflow_dispatch' && inputs.force == 'true') && '--force' || '' }}
       - name: 存檔
-        if: always()   # 前面出錯也要把已經抓到的資料存起來
+        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.export_backtest == 'true') }}   # 前面出錯也要把已經抓到的資料存起來
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"

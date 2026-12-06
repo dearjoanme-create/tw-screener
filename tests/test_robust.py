@@ -259,6 +259,52 @@ def test_vix_and_full_market_maint():
     print("全市場融資維持率（含 ETF）與台指 VIX 解析 OK")
 
 
+def test_backtest_sheet_export():
+    import backtest as B
+    import holdings
+    import journal
+
+    trades = [
+        {"code": "2330", "name": "台積電", "market": "twse", "side": "long", "key": "L2", "title": "突破盤整",
+         "mode": "長", "score": 80, "rs": 85, "signal_date": "2026-01-05", "entry_date": "2026-01-06",
+         "exit_date": "2026-01-20", "entry_px": 100.0, "exit_px": 120.0, "stop": 95.0, "stop_method": "型態停損",
+         "hold_days": 10, "gross_ret": 0.20, "net_ret": 0.20 - 0.0044, "reason": "跌破月線",
+         "mkt_maint": 170.5, "mkt_vix": 22.1},
+        {"code": "2317", "name": "鴻海", "market": "twse", "side": "short", "key": "S2", "title": "跌破盤整",
+         "mode": "短", "score": 70, "rs": 30, "signal_date": "2026-02-02", "entry_date": "2026-02-03",
+         "exit_date": "2026-02-10", "entry_px": 100.0, "exit_px": 105.0, "stop": 105.0, "stop_method": "型態停損",
+         "hold_days": 5, "gross_ret": -0.05, "net_ret": -0.05 - 0.0044, "reason": "碰停損",
+         "mkt_maint": 165.0, "mkt_vix": 25.0},
+        {"code": "6190", "name": "萬泰科", "market": "otc", "side": "long", "key": "L2", "title": "突破盤整",
+         "mode": "長", "score": 75, "rs": 78, "signal_date": "2026-02-09", "entry_date": "2026-02-10",
+         "exit_date": "2026-02-12", "entry_px": 50.0, "exit_px": 51.0, "stop": 47.5, "stop_method": "型態停損",
+         "hold_days": 2, "gross_ret": 0.02, "net_ret": 0.02 - 0.0044, "reason": "回測結束",
+         "mkt_maint": 169.0, "mkt_vix": 30.0},
+    ]
+    all_dates = ["2026-01-05", "2026-01-06", "2026-01-20", "2026-02-02", "2026-02-03", "2026-02-10", "2026-02-12"]
+    log_rows, stat_rows = B.build_sheet_payloads(trades, all_dates, cost=0.0044)
+    assert len(log_rows) == 3
+    assert log_rows[0]["勝負"] == "賺" and log_rows[0]["淨報酬%"] == 19.56 and log_rows[0]["市場"] == "上市"
+    assert log_rows[1]["勝負"] == "賠" and log_rows[1]["多空"] == "空"
+    assert log_rows[2]["勝負"] == "持有中" and log_rows[2]["出場日"] == "" and log_rows[2]["市場"] == "上櫃"
+    # 驗證公式欄位對齊（F=多空, G=型態, Q=持有天數, S=淨報酬%, T=勝負）
+    assert stat_rows[0]["分類"] == "全體合計" and "'新版回測紀錄'!T2:T" in stat_rows[0]["賺"]
+    assert stat_rows[1]["分類"] == "做多合計" and "'新版回測紀錄'!F2:F,\"多\"" in stat_rows[1]["賺"]
+    assert any(r["分類"] == "L2" and "'新版回測紀錄'!G2:G,$B5" in r["賺"] for r in stat_rows)
+    assert any("槽等權投組" in r["分類"] for r in stat_rows)
+
+    posted = []
+    with mock.patch.object(holdings, "_cfg", return_value=("https://example.invalid", "sec")), \
+         mock.patch.object(journal, "_post", side_effect=lambda body: posted.append(body) or {"ok": True}):
+        B.export_to_sheet(trades, all_dates, cost=0.0044)
+    # 兩個月份（2026-01, 2026-02）+ 一張統計分頁 = 3 次呼叫
+    assert len(posted) == 3
+    assert [p["sheet"] for p in posted] == [B.SHEET_LOG_NAME, B.SHEET_LOG_NAME, B.SHEET_STAT_NAME]
+    assert [p["match"] for p in posted[:2]] == [{"月份": "2026-01"}, {"月份": "2026-02"}]
+    assert posted[2]["match"] == {"批次": "方案B+F4"}
+    print("回測試算表匯出格式與公式 OK")
+
+
 if __name__ == "__main__":
     test_yahoo_parser()
     test_backfill_uses_yahoo_for_otc_history()
@@ -268,6 +314,7 @@ if __name__ == "__main__":
     test_push_failure_still_saves()
     test_save_precision_and_exrights()
     test_vix_and_full_market_maint()
+    test_backtest_sheet_export()
     print("\n穩定性測試通過 ✅")
 
 
