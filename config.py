@@ -78,6 +78,9 @@ DEFAULT_SHORT_MODE = "短" # 預設放空操作模式（短線守 5 日線）
 MARKET_FILTER = True      # True：大盤在月線上只推多方、月線下只推空方
 LONG_BELOW_MARKET = False # 大盤在月線下是否仍推多方（逆大盤短多）
 SHORT_REQUIRE_MA20_DOWN = True  # 空方環境須大盤在月線下且月線下彎
+SHORT_MIN_MAINT = 160.0   # 全市場融資維持率低於此值時停推空方（0 = 關閉；避免空在斷頭地板）
+SHORT_MAINT_LOOKBACK = 5  # 近幾個交易日內曾跌破 SHORT_MIN_MAINT 即停推空方（避免斷頭後隔日反彈立即追空）
+MARGIN_MAINT_SCALE = 1.074  # 抓不到全市場（含 ETF）收盤時，普通股估算維持率換算係數
 LONG_BELOW_MA20 = True    # 個股在自己的月線下也可以做短多：5 日線要站上 10 日線且向上，標「月線下短多」
 
 # ---------- 除權息還原 ----------

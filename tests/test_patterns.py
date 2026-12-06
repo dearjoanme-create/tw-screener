@@ -418,7 +418,21 @@ def test_margin_status():
     r = market.margin_status(mh, idx, {"ma20_dir": "上揚"})
     assert r["chg5"] < 0 and r["level"] == "good" and "洗盤" in r["verdict"], r
     assert market.margin_status(mh, idx, {"ma20_dir": "下彎"})["level"] == "bad"
-    print("大盤融資狀態 OK")
+
+    # 洗盤判讀（清洗充分＋VIX 回落）與低維持率（< 160%）擋空方（F4）
+    idx_dn = pd.DataFrame({"date": days, "close": list(np.linspace(120, 100, 80))})      # 距高點 -16.7%
+    amt_dn = list(np.linspace(6000, 4200, 80))                                           # 距高點 -30.0%（跌幅大於指數）
+    vix_s = [25.0] * 76 + [50.0, 48.0, 44.0, 42.0]                                       # 較近 5 日高點回落 16%
+    mh_low = pd.DataFrame({"date": days, "margin_amt": amt_dn, "margin_lots": 0, "maint": 152.0, "vix": vix_s})
+    mkt_bear = {"close": 100.0, "chg_pct": -1.0, "ma20": 108.0, "ma20_dir": "下彎", "label": "空頭確認",
+                "capital": "4 成", "allow_long": False, "allow_short": True, "long_counter": False}
+    mg_low = market.margin_status(mh_low, idx_dn, mkt_bear)
+    assert mg_low["washout"] == "清洗充分（VIX已回落）" and mg_low["low_maint"] is True, mg_low
+    market.apply_margin_filter(mkt_bear, mg_low)
+    assert mkt_bear["allow_short"] is False and mkt_bear["short_blocked_maint"] is True, mkt_bear
+    msg = scan.message({"long": [], "short": [], "confirmed": []}, mkt_bear, days[-1])
+    assert "維持率 152.0%" in msg and "VIX 42.00" in msg and "清洗充分（VIX已回落）" in msg and "停推空方防軋空" in msg, msg
+    print("大盤融資、台指 VIX、洗盤判讀與低維持率擋空濾網 OK")
 
 
 def test_alignment_and_stop_plan():

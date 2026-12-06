@@ -233,6 +233,32 @@ def test_save_precision_and_exrights():
     print("save() 精度與除權息還原 OK")
 
 
+def test_vix_and_full_market_maint():
+    # _margin_all_lots 與 fetch_twse_close_all 均須納入 ETF，確保全市場融資維持率準確
+    fields = ["代號", "名稱", "買進", "賣出", "現金償還", "前日餘額", "今日餘額"]
+    rows = [["0050", "元大台灣50", "0", "0", "0", "100", "1,000"], ["2330", "台積電", "0", "0", "0", "50", "500"]]
+    lots = data._margin_all_lots(fields, rows)
+    assert lots["0050"][1] == 1000.0 and lots["2330"][1] == 500.0, lots
+
+    fake_idx = {"stat": "OK", "tables": [{"fields": ["證券代號", "收盤價"],
+                                          "data": [["0050", "180.00"], ["2330", "1,000.00"]]}]}
+    with mock.patch.object(data.requests, "get", return_value=mock.Mock(json=lambda: fake_idx)):
+        cl = data.fetch_twse_close_all(dt.date(2026, 12, 4))
+    assert cl == {"0050": 180.0, "2330": 1000.0}, cl
+
+    # 期交所台指 VIX 月檔／單日檔解析
+    fake_vix_m = "日期 時間 指數\n20261203\t13450000\t\t\t39.95\t\t39.90\n20261204\t13450000\t\t\t42.77\t\t42.76\n"
+    with mock.patch.object(data.requests, "get", return_value=mock.Mock(status_code=200, text=fake_vix_m)):
+        vm = data.fetch_vix_month(dt.date(2026, 12, 1))
+    assert vm == {dt.date(2026, 12, 3): 39.95, dt.date(2026, 12, 4): 42.77}, vm
+
+    fake_vix_d = "20261204\t13444500\t\t42.74\n20261204\t13450000\t\t42.77\n20261204\tLast 1 min AVG\t\t42.76\n"
+    with mock.patch.object(data.requests, "get", return_value=mock.Mock(status_code=200, text=fake_vix_d)):
+        vd = data.fetch_vix_day(dt.date(2026, 12, 4))
+    assert vd == 42.77, vd
+    print("全市場融資維持率（含 ETF）與台指 VIX 解析 OK")
+
+
 if __name__ == "__main__":
     test_yahoo_parser()
     test_backfill_uses_yahoo_for_otc_history()
@@ -241,6 +267,7 @@ if __name__ == "__main__":
     test_incremental_save()
     test_push_failure_still_saves()
     test_save_precision_and_exrights()
+    test_vix_and_full_market_maint()
     print("\n穩定性測試通過 ✅")
 
 

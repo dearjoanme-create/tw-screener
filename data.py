@@ -726,9 +726,10 @@ def update(today: dt.date):
 
 
 # ------------------------------------------------------------------
-# 大盤融資（上市融資金額）：每天補到 data/margin_hist.csv，算濾網用
+# 大盤融資（上市融資金額、全市場維持率）與台指 VIX：每天補到 data/margin_hist.csv
 # ------------------------------------------------------------------
 MARGIN_HIST = os.path.join(os.path.dirname(__file__), "data", "margin_hist.csv")
+MARGIN_HIST_COLS = ["date", "margin_amt", "margin_lots", "maint", "vix"]
 
 
 def _summary_amount(tables):
@@ -745,8 +746,57 @@ def _summary_amount(tables):
     return None
 
 
+def _margin_all_lots(fields, data):
+    """全市場（含 ETF）融資今日餘額張數 → {代號: (True, 融資張, None)}，算全市場維持率用。"""
+    ic = _find_col(fields, "代號")
+    if ic is None:
+        return {}
+    bal = _cols_named(fields, "今日餘額")
+    m_col = bal[0] if bal else _col_all(fields, ["資餘額"], exclude=("前",))
+    if m_col is None:
+        return {}
+    out = {}
+    for r in data or []:
+        if len(r) <= max(ic, m_col):
+            continue
+        code = str(r[ic]).strip()
+        mb = _num(r[m_col])
+        if code and mb and mb > 0:
+            out[code] = (True, mb, None)
+    return out
+
+
+def fetch_twse_close_all(day: dt.date):
+    """上市全證券（含 ETF）收盤價 → {代號: 收盤價}，用來精算全市場融資維持率。"""
+    url = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX"
+    params = {"date": day.strftime("%Y%m%d"), "type": "ALLBUT0999", "response": "json"}
+    j = requests.get(url, params=params, headers=HEADERS, timeout=30).json()
+    if j.get("stat") != "OK":
+        return {}
+    tables = j.get("tables") or []
+    if not tables and "fields9" in j:
+        tables = [{"fields": j["fields9"], "data": j["data9"]}]
+    out = {}
+    for t in tables:
+        fields = t.get("fields") or []
+        ic = _find_col(fields, "證券代號", "代號")
+        icl = _find_col(fields, "收盤")
+        if ic is None or icl is None:
+            continue
+        for r in t.get("data") or []:
+            if len(r) <= max(ic, icl):
+                continue
+            code = str(r[ic]).strip()
+            px = _num(r[icl])
+            if code and px and px > 0:
+                out[code] = px
+        if out:
+            return out
+    return out
+
+
 def fetch_margin_summary(day):
-    """回傳 (融資金額億元, {代號: (可融券, 融資張, 融券張)})；還沒公布回傳 (None, {})。"""
+    """回傳 (融資金額億元, {代號: (可融券, 融資張, 融券張)} 含 ETF)；還沒公布回傳 (None, {})。"""
     url = "https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN"
     j = requests.get(url, params={"date": day.strftime("%Y%m%d"), "selectType": "ALL", "response": "json"},
                      headers=HEADERS, timeout=30).json()
@@ -756,14 +806,55 @@ def fetch_margin_summary(day):
     per = {}
     for t in tables:
         if _find_col(t.get("fields") or [], "代號") is not None and len(t.get("data") or []) > 50:
-            per = _margin_table(t["fields"], t["data"])
+            per = _margin_all_lots(t["fields"], t["data"])
             break
     return _summary_amount(tables), per
 
 
+def fetch_vix_month(month: dt.date):
+    """期交所官方台指 VIX 月檔（近 4 個月）→ {dt.date: 收盤 VIX}。"""
+    url = f"https://www.taifex.com.tw/file/taifex/Dailydownload/vix/log2data/{month:%Y%m}new.txt"
+    r = requests.get(url, headers=HEADERS, timeout=20)
+    if r.status_code != 200 or "404" in r.text[:200]:
+        return {}
+    out = {}
+    for ln in r.text.splitlines():
+        parts = ln.strip().split()
+        if len(parts) >= 3 and len(parts[0]) == 8 and parts[0].isdigit():
+            try:
+                d = dt.date(int(parts[0][:4]), int(parts[0][4:6]), int(parts[0][6:8]))
+                v = float(parts[2])
+                if v > 0:
+                    out[d] = round(v, 2)
+            except ValueError:
+                continue
+    return out
+
+
+def fetch_vix_day(day: dt.date):
+    """期交所官方台指 VIX 單日 15 秒檔 → 收盤 VIX（13:45 最後一筆），抓不到回傳 None。"""
+    url = "https://www.taifex.com.tw/cht/7/getVixData"
+    r = requests.get(url, params={"filesname": day.strftime("%Y%m%d")}, headers=HEADERS, timeout=20)
+    if r.status_code != 200:
+        return None
+    val = None
+    for ln in r.text.splitlines():
+        parts = ln.strip().split()
+        if len(parts) >= 3 and parts[0] == day.strftime("%Y%m%d") and parts[1].isdigit():
+            try:
+                v = float(parts[-1])
+                if v > 0:
+                    val = round(v, 2)
+            except ValueError:
+                continue
+    return val
+
+
 def update_margin_hist(prices, dates, max_new=5):
-    """補最近幾天的上市融資金額、融資張數、估算維持率。抓不到（晚上還沒公布）下次再補。"""
-    old = pd.read_csv(MARGIN_HIST, parse_dates=["date"]) if os.path.exists(MARGIN_HIST) else pd.DataFrame(columns=["date"])
+    """補最近幾天的上市融資金額、融資張數、全市場維持率（含 ETF）與台指 VIX。抓不到下次再補。"""
+    old = pd.read_csv(MARGIN_HIST, parse_dates=["date"]) if os.path.exists(MARGIN_HIST) else pd.DataFrame(columns=MARGIN_HIST_COLS)
+    if "vix" not in old.columns:
+        old["vix"] = None
     have = set(old["date"].dt.date) if len(old) else set()
     want = [d for d in list(dates)[-15:] if d not in have][-max_new:]
     rows = []
@@ -777,18 +868,59 @@ def update_margin_hist(prices, dates, max_new=5):
             print(f"{d} 大盤融資還沒公布，下次再補")
             time.sleep(SLEEP)
             continue
-        day = prices[prices["date"] == pd.Timestamp(d)].set_index("code")["close"]
-        mv = sum((v[1] or 0) * 1000 * day.get(c) for c, v in per.items() if v[1] and c in day.index)
+        # 優先用全證券收盤（含 ETF）計算精確全市場融資維持率，失敗則退回普通股估算×換算係數
+        close_all = {}
+        try:
+            time.sleep(SLEEP)
+            close_all = fetch_twse_close_all(d)
+        except Exception:  # noqa: BLE001
+            close_all = {}
+        if close_all:
+            mv = sum((v[1] or 0) * 1000 * close_all[c] for c, v in per.items() if v[1] and c in close_all)
+            maint = round(mv / (amt * 1e8) * 100, 2) if mv else None
+        else:
+            day = prices[prices["date"] == pd.Timestamp(d)].set_index("code")["close"]
+            mv = sum((v[1] or 0) * 1000 * day.get(c) for c, v in per.items() if v[1] and c in day.index)
+            maint = round(mv / (amt * 1e8) * 100 * config.MARGIN_MAINT_SCALE, 2) if mv else None
         rows.append({"date": pd.Timestamp(d), "margin_amt": round(amt, 2),
                      "margin_lots": int(sum(v[1] or 0 for v in per.values())),
-                     "maint": round(mv / (amt * 1e8) * 100, 1) if mv else None})
+                     "maint": maint, "vix": None})
         time.sleep(SLEEP)
-    df = pd.concat([old, pd.DataFrame(rows)], ignore_index=True) if rows else old
+    df = pd.concat([old, pd.DataFrame(rows)], ignore_index=True) if rows else old.copy()
+    changed = bool(rows)
     if len(df):
         df["date"] = pd.to_datetime(df["date"])
-        df = df.drop_duplicates("date", keep="last").sort_values("date")
-        if rows:
-            df.to_csv(MARGIN_HIST, index=False)
+        df = df.drop_duplicates("date", keep="last").sort_values("date").reset_index(drop=True)
+        # 補齊近期缺漏的台指 VIX（當月與上月）
+        recent_missing = df.tail(45)
+        miss_dates = set(recent_missing.loc[recent_missing["vix"].isna(), "date"].dt.date)
+        if miss_dates:
+            vix_map = {}
+            months = sorted({dt.date(d.year, d.month, 1) for d in miss_dates})
+            for m0 in months:
+                try:
+                    vix_map.update(fetch_vix_month(m0))
+                except Exception as e:  # noqa: BLE001
+                    print(f"台指 VIX {m0:%Y-%m} 抓取失敗：{type(e).__name__}")
+                time.sleep(1)
+            latest_d = max(miss_dates)
+            if latest_d not in vix_map:
+                try:
+                    v_last = fetch_vix_day(latest_d)
+                    if v_last is not None:
+                        vix_map[latest_d] = v_last
+                except Exception as e:  # noqa: BLE001
+                    print(f"台指 VIX {latest_d} 單日抓取失敗：{type(e).__name__}")
+            if vix_map:
+                for i, d_ts in enumerate(df["date"]):
+                    d_dt = d_ts.date()
+                    if pd.isna(df.at[i, "vix"]) and d_dt in vix_map:
+                        df.at[i, "vix"] = vix_map[d_dt]
+                        changed = True
+        if changed:
+            cols = [c for c in MARGIN_HIST_COLS if c in df.columns]
+            os.makedirs(os.path.dirname(MARGIN_HIST), exist_ok=True)
+            df[cols].to_csv(MARGIN_HIST, index=False)
     return df
 
 

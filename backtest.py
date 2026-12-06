@@ -48,28 +48,53 @@ def override_config(**kwargs):
             setattr(C, k, v)
 
 
-def build_market_env(idx_df):
-    """對加權指數逐日計算無前視偏差的大盤環境狀態。回傳 {date_str: dict}。"""
+def build_market_env(idx_df, mh_df=None):
+    """對加權指數與大盤融資逐日計算無前視偏差的大盤環境狀態。回傳 {date_str: dict}。"""
     if idx_df is None or len(idx_df) < 80:
         return {}
     df = idx_df.sort_values("date").reset_index(drop=True).copy()
     df["volume"] = 1.0
     a = analyze(df, weekly=False)
     dates = df["date"].dt.strftime("%Y-%m-%d").tolist()
+
+    maint_by_day, maint_min_by_day, vix_by_day = {}, {}, {}
+    if mh_df is not None and len(mh_df):
+        mh = mh_df.sort_values("date").reset_index(drop=True)
+        lb = max(1, int(getattr(C, "SHORT_MAINT_LOOKBACK", 5)))
+        m_min = mh["maint"].rolling(lb, min_periods=1).min() if "maint" in mh.columns else None
+        for i, r in mh.iterrows():
+            ds = pd.Timestamp(r["date"]).strftime("%Y-%m-%d")
+            if "maint" in mh.columns and pd.notna(r["maint"]):
+                maint_by_day[ds] = float(r["maint"])
+            if m_min is not None and pd.notna(m_min.iloc[i]):
+                maint_min_by_day[ds] = float(m_min.iloc[i])
+            if "vix" in mh.columns and pd.notna(r["vix"]):
+                vix_by_day[ds] = float(r["vix"])
+
     env = {}
     for t in range(60, len(df)):
+        ds = dates[t]
         above = bool(a.c[t] > a.ma[20][t])
         ma20_down = bool(a.ma_down(20, t))
-        env[dates[t]] = {"above_ma20": above, "ma20_down": ma20_down}
+        env[ds] = {
+            "above_ma20": above,
+            "ma20_down": ma20_down,
+            "maint": maint_by_day.get(ds),
+            "maint_min": maint_min_by_day.get(ds),
+            "vix": vix_by_day.get(ds),
+        }
     return env
 
 
 def market_allows(day_env):
-    """依目前 config 判斷該日大盤環境是否允許做多／做空。"""
+    """依目前 config 判斷該日大盤環境是否允許做多／做空（含低融資維持率擋空方）。"""
     if not day_env or not C.MARKET_FILTER:
         return True, True, False
     above = day_env["above_ma20"]
     short_env = (not above) and (day_env["ma20_down"] if C.SHORT_REQUIRE_MA20_DOWN else True)
+    maint_chk = day_env.get("maint_min") if day_env.get("maint_min") is not None else day_env.get("maint")
+    if C.SHORT_MIN_MAINT > 0 and maint_chk is not None and maint_chk < C.SHORT_MIN_MAINT:
+        short_env = False
     allow_long = above or C.LONG_BELOW_MARKET
     allow_short = short_env
     long_counter = (not above) and C.LONG_BELOW_MARKET
@@ -85,7 +110,7 @@ def compute_rs_table(df):
     return out
 
 
-def prepare_universe(df, idx_df):
+def prepare_universe(df, idx_df, mh_df=None):
     """預先計算所有個股的無前視偏差 Analysis、每日 RS 與大盤環境。"""
     exclude = scan.load_exclude()
     df = df.sort_values(["code", "date"]).reset_index(drop=True)
@@ -104,7 +129,7 @@ def prepare_universe(df, idx_df):
         vol5 = pd.Series(a.v).rolling(5).mean().to_numpy()
         stocks[code] = {"a": a, "dates": dates, "rs": rs_arr, "vol5": vol5, "market": str(g["market"].iloc[-1])}
 
-    mkt_env = build_market_env(idx_df)
+    mkt_env = build_market_env(idx_df, mh_df)
     all_dates = sorted(df["date"].dt.strftime("%Y-%m-%d").unique())
     return stocks, mkt_env, all_dates
 
@@ -394,7 +419,8 @@ def print_report(title, trades, all_dates, stocks=None, slots=10, cost=DEFAULT_C
 def run_ablation(stocks, mkt_env, all_dates, cost=DEFAULT_COST, slots=10):
     """關鍵策略參數消融對照。"""
     cases = [
-        ("方案 B（基準）", {}),
+        ("方案 B＋F4（基準）", {}),
+        ("關閉低維持率擋空", {"SHORT_MIN_MAINT": 0}),
         ("全型態開啟", {"ENABLED_LONG": None, "ENABLED_SHORT": None}),
         ("RS 多方降回 50", {"RS_MIN_LONG": 50}),
         ("開啟多方週線壓力", {"USE_WEEKLY_PRESSURE_LONG": True}),
@@ -426,18 +452,19 @@ def main():
 
     raw_df = data.load()
     idx_df = pd.read_csv(data.INDEX_FILE, parse_dates=["date"]) if os.path.exists(data.INDEX_FILE) else None
+    mh_df = pd.read_csv(data.MARGIN_HIST, parse_dates=["date"]) if os.path.exists(data.MARGIN_HIST) else None
     exr = data.load_exrights()
     use_df = data.apply_adjusted(raw_df, exr) if C.USE_ADJUSTED and len(exr) else raw_df
 
-    stocks, mkt_env, all_dates = prepare_universe(use_df, idx_df)
+    stocks, mkt_env, all_dates = prepare_universe(use_df, idx_df, mh_df)
     overrides = {"ENABLED_LONG": None, "ENABLED_SHORT": None} if args.all_patterns else {}
     with override_config(**overrides):
         trades = run_backtest(stocks, mkt_env, cost=args.cost)
-        title = "全型態回測（已還原）" if args.all_patterns else "方案 B 回測（已還原）"
+        title = "全型態回測（已還原）" if args.all_patterns else "方案 B＋融資濾網回測（已還原）"
         print_report(title, trades, all_dates, stocks, slots=args.slots, cost=args.cost)
 
     if args.compare_adj:
-        raw_stocks, raw_mkt, raw_dates = prepare_universe(raw_df, idx_df)
+        raw_stocks, raw_mkt, raw_dates = prepare_universe(raw_df, idx_df, mh_df)
         with override_config(**overrides):
             raw_trades = run_backtest(raw_stocks, raw_mkt, cost=args.cost)
         print("\n================ 未還原 vs 已還原對照 ================")
