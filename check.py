@@ -551,5 +551,123 @@ def main():
     if not ok:
         sys.exit(1)  # 讓 GitHub 顯示紅叉提醒你，但資料已經存好了
 
+
+def preview_last_day():
+    """用最近一個交易日收盤資料試發一則 13:00 合併融資訊息（僅推給自己、不寫入 checks.json 或紀錄表）。"""
+    import pandas as pd
+    import data
+    import market
+    import scan
+
+    raw = data.load()
+    dates = sorted(raw["date"].unique())
+    if len(dates) < 2:
+        raise RuntimeError("歷史資料不足 2 天，無法產生預覽")
+    d_prev, d_last = pd.Timestamp(dates[-2]), pd.Timestamp(dates[-1])
+
+    idx = pd.read_csv(data.INDEX_FILE, parse_dates=["date"]) if os.path.exists(data.INDEX_FILE) else None
+    mh = pd.read_csv(data.MARGIN_HIST, parse_dates=["date"]) if os.path.exists(data.MARGIN_HIST) else None
+    mkt = None
+    if idx is not None and len(idx):
+        idx_p = idx[idx["date"] <= d_prev]
+        mkt = market.status(idx_p)
+        mg = market.margin_status(mh[mh["date"] <= d_prev], idx_p, mkt) if (mh is not None and mkt) else None
+        if mkt is not None:
+            market.apply_margin_filter(mkt, mg)
+
+    exr = data.load_exrights()
+    df_use = data.apply_adjusted(raw, exr) if C.USE_ADJUSTED and len(exr) else raw
+    df_p = df_use[df_use["date"] <= d_prev]
+    chips = data.load_chips()
+    chips_p = chips[chips["date"] <= d_prev.strftime("%Y-%m-%d")] if chips is not None and len(chips) else None
+    markets_p = df_p[df_p["date"] == d_prev].set_index("code")["market"].to_dict()
+    short_ok = data.shortable_from(chips_p, markets_p)
+    try:
+        short_cover = data.fetch_short_cover(d_prev.date())
+    except Exception:  # noqa: BLE001
+        short_cover = {}
+    res_p = scan.screen(df_p, d_prev, short_ok, {
+        "chips": data.chips_summary(chips_p), "industry": {}, "short_cover": short_cover,
+    })
+
+    sides = [s for s in ("long", "short") if not mkt or mkt.get(f"allow_{s}", True)]
+    items = [r for s in sides for r in res_p[s]]
+    f_rows = raw[raw["date"] == d_last].set_index("code")
+    p_rows = raw[raw["date"] == d_prev].set_index("code")
+    groups = {"成形": [], "價到條件不足": [], "曾到拉回": []}
+    checked = 0
+    for r in items:
+        c = r["code"]
+        if c not in f_rows.index or c not in p_rows.index:
+            continue
+        fr, pr = f_rows.loc[c], p_rows.loc[c]
+        q = {"price": float(fr["close"]), "open": float(fr["open"]), "high": float(fr["high"]),
+             "low": float(fr["low"]), "prev": float(pr["close"]), "vol": float(fr["volume"]),
+             "date": d_last.strftime("%Y%m%d"), "time": "13:30:00"}
+        st, miss, proj, notes = judge(r, q, elapsed=1.0)
+        checked += 1
+        row = {"code": c, "name": r["name"], "side": r["side"], "title": r["title"],
+               "trigger": r["trigger"], "price": q["price"], "status": st, "miss": miss,
+               "proj_vol": int(proj), "stop": r["stop"].get("use") or r["stop"]["fixed"],
+               "stop_method": r["stop"].get("method", ""), "note": "、".join(notes),
+               "term": r.get("term", ""), "short_warn": r.get("short_warn") or []}
+        if st in groups:
+            groups[st].append(row)
+
+    now = dt.datetime(d_last.year, d_last.month, d_last.day, 13, 0, tzinfo=TW)
+    lines = message(now, "確認", groups, checked, mkt=mkt, data_date=d_prev.strftime("%Y-%m-%d"))
+    lines.insert(1, "🧪 測試預覽（以上週交易日行情模擬，僅推給你）")
+    url = line_push.dashboard_url()
+    if url:
+        lines.append(f"完整清單：{url}")
+
+    ok = line_push.push("\n".join(lines), share=False)
+    held = holdings.fetch()
+    if held and C.PUSH_HOLDINGS_DAILY:
+        status = []
+        lv_rank = {"出場": 3, "減碼": 2, "警示": 1, "續抱": 0}
+        for h in held:
+            cov = cover_alert(h, short_cover, d_last.date())
+            px = float(f_rows.loc[h["code"]]["close"]) if h["code"] in f_rows.index else None
+            if px is not None:
+                got = holdings.live_check(h, px)
+                if cov and got:
+                    top = cov[0] if lv_rank[cov[0]] >= lv_rank[got[0]] else got[0]
+                    got = (top, f"{cov[1]}；{got[1]}")
+                elif cov:
+                    got = cov
+                status.append((got or ("續抱", ""), h, px))
+            elif cov:
+                status.append((cov, h, None))
+            else:
+                status.append((("警示", "最近交易日無收盤價"), h, None))
+        order = {"出場": 0, "減碼": 1, "警示": 2, "續抱": 3}
+        status.sort(key=lambda x: order.get(x[0][0], 9))
+        n_bad = sum(1 for (lv, _), _, _ in status if lv in ("出場", "減碼", "警示"))
+        priv = [
+            f"📋 庫存 {now:%m/%d %H:%M}（測試預覽，只有你收到）",
+            (f"📌 {n_bad} 檔要注意，收盤 13:30 前處理" if n_bad else "📌 都沒有碰到停損、停利，續抱"),
+            "━━━━━━━━━━━━━━",
+        ]
+        for (level, text), h, price in status:
+            side = 1 if h.get("side", "long") == "long" else -1
+            entry = float(h["price"])
+            adv = h.get("advice") or {}
+            stop = float(h.get("stop") or adv.get("stop") or entry * (1 - C.STOP_PCT * side))
+            head = f"{holdings.ICON.get(level, '')}{h['code']} {h.get('name', '')} {'多' if side > 0 else '空'}"
+            if price is None:
+                priv.append(f"{head}｜{text}")
+                continue
+            g = (price / entry - 1) * side * 100
+            priv.append(f"{head}｜現 {price:g}（{g:+.1f}%）｜停損 {stop:g}")
+            priv.append(f"  → {text or '續抱，沒有碰到停損、停利條件'}")
+        ok = line_push.push("\n".join(priv), share=False) and ok
+    if not ok:
+        sys.exit(1)
+
+
 if __name__ == "__main__":
-    main()
+    if "--preview" in sys.argv:
+        preview_last_day()
+    else:
+        main()

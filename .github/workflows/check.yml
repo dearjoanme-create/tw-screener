@@ -5,6 +5,10 @@ on:
        - cron: "55 2 * * 1-5"   # 10:55 預警的備援
        - cron: "5 5 * * 1-5"    # 13:05 確認的備援（一定要在 13:00 之後）
   workflow_dispatch:
+    inputs:
+      preview:
+        description: "用最近一個交易日行情試發 13:00 合併融資訊息預覽（僅推給自己、不存檔）"
+        default: "false"
 
 permissions:
   contents: write
@@ -32,9 +36,9 @@ jobs:
           HOLDINGS_URL: ${{ secrets.HOLDINGS_URL }}
           HOLDINGS_SECRET: ${{ secrets.HOLDINGS_SECRET }}
           LINE_SHARE_IDS: ${{ secrets.LINE_SHARE_IDS }}
-        run: python check.py
+        run: python check.py ${{ (github.event_name == 'workflow_dispatch' && inputs.preview == 'true') && '--preview' || '' }}
       - name: 存檔
-        if: always()   # 前面出錯也要把已經抓到的資料存起來
+        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.preview == 'true') }}   # 前面出錯也要把已經抓到的資料存起來
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
