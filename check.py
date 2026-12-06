@@ -250,43 +250,44 @@ def _fmt_n(x):
 
 
 def market_block(mkt, data_date=""):
-    """大盤與融資維持率／VIX 摘要（整合於 13:00 推播中，取代晚間融資推播）。"""
+    """大盤與融資維持率／VIX 摘要（專為 LINE 窄版寬度斷行設計，不切斷中文詞）。"""
     if not mkt or (mkt.get("close") is None and not mkt.get("margin")):
         return []
-    tag = f"（{data_date[5:].replace('-', '/')} 收盤）" if data_date else ""
-    out = [f"\n━━━ 大盤與籌碼{tag} ━━━"]
+    tag = f" {data_date[5:].replace('-', '/')} 收盤" if data_date else ""
+    out = [f"\n【大盤與籌碼】{tag}"]
     if mkt.get("close") is not None:
         chg = f"（{mkt['chg_pct']:+.2f}%）" if mkt.get("chg_pct") is not None else ""
-        parts = [f"大盤 {_fmt_n(mkt['close'])}{chg}"]
+        out.append(f"大盤 {_fmt_n(mkt['close'])}{chg}")
+        row2 = []
         if mkt.get("label"):
-            parts.append(mkt["label"])
+            row2.append(f"趨勢：{mkt['label']}")
         if mkt.get("capital"):
-            parts.append(f"建議 {mkt['capital']}")
-        out.append("｜".join(parts))
+            row2.append(f"建議 {mkt['capital']}")
+        if row2:
+            out.append("｜".join(row2))
     mg = mkt.get("margin")
     if mg:
         chg5 = "" if mg.get("chg5") is None else f"（5日 {mg['chg5']:+,.0f} 億{'・過熱' if mg.get('hot') else ''}）"
-        m_parts = [f"融資 {mg['amt']:,.0f} 億{chg5}"]
+        out.append(f"融資：{mg['amt']:,.0f} 億{chg5}")
+        mv = []
         if mg.get("maint") is not None:
-            m_parts.append(f"維持率 {mg['maint']:.1f}%")
+            mv.append(f"維持率 {mg['maint']:.1f}%")
         if mg.get("vix") is not None:
-            m_parts.append(f"VIX {mg['vix']:.2f}")
-        out.append("｜".join(m_parts))
-        icon = {"good": "🟢", "bad": "🔴", "warn": "🟡"}.get(mg.get("level"), "⚪")
-        v_parts = []
+            mv.append(f"VIX {mg['vix']:.2f}")
+        if mv:
+            out.append("｜".join(mv))
         if mg.get("washout"):
-            v_parts.append(f"籌碼：{mg['washout']}")
+            out.append(f"籌碼：{mg['washout']}")
         if mg.get("verdict"):
-            v_parts.append(f"{icon} {mg['verdict']}")
-        if v_parts:
-            out.append("｜".join(v_parts))
+            icon = {"good": "🟢", "bad": "🔴", "warn": "🟡"}.get(mg.get("level"), "⚪")
+            out.append(f"{icon} {mg['verdict']}")
     sides = [s for s in ("long", "short") if mkt.get(f"allow_{s}", True)]
     env = "多空都看" if len(sides) == 2 else "只看多方" if sides == ["long"] else "只看空方" if sides == ["short"] else "觀望"
     extra = ""
     if mkt.get("long_counter") and "long" in sides:
         extra += "（逆大盤短多）"
     if mkt.get("short_blocked_maint"):
-        extra += f"（維持率<{C.SHORT_MIN_MAINT:.0f}%，停推空方防軋空）"
+        extra += f"\n⚠️ 維持率<{C.SHORT_MIN_MAINT:.0f}%，停推空方防軋空"
     out.append(f"環境：{env}{extra}")
     return out
 
@@ -319,17 +320,17 @@ def cover_alert(h, short_cover, today_date):
 
 
 def message(now, slot, groups, total, why="", mkt=None, data_date=""):
-    """盤中通知：先結論 → 大盤與籌碼 → 分區列出可進場／不進場清單。"""
+    """盤中通知：先結論 → 大盤與籌碼 → 分區列出可進場／不進場清單（適配 LINE 窄版寬度）。"""
     ok, near, back = groups["成形"], groups["價到條件不足"], groups["曾到拉回"]
     title = {"預警": "盤中預警", "盤中": "盤中檢查", "確認": "收盤前確認"}[slot]
     if slot == "確認":
         verdict = (f"{len(ok)} 檔可以進場，收盤前下單；其他先不動" if ok
                    else "今天沒有可以進場的股票，不用動作")
-        ok_head = "━━━ ✅ 可以進場（收盤前下單）━━━"
+        ok_head = "【✅ 可以進場】收盤前下單"
     else:
         verdict = (f"目前 {len(ok)} 檔符合條件，13:00 再確認，先不用下單" if ok
                    else "目前沒有符合條件的股票，13:00 再看")
-        ok_head = "━━━ ✅ 目前符合（13:00 再確認）━━━"
+        ok_head = "【✅ 目前符合】13:00 再確認"
     if total == 0:
         verdict = "今天沒有需要檢查的股票，不用動作"
     lines = [f"⏰ {now:%m/%d %H:%M} {title}", f"📌 結論：{verdict}"]
@@ -338,13 +339,16 @@ def message(now, slot, groups, total, why="", mkt=None, data_date=""):
         return lines + ([why] if why else [])
 
     def mode_lbl(x):
-        if x.get("term"):
-            return x["term"]
+        t = x.get("term") or ""
+        if "短" in t:
+            return "短線"
+        if "長" in t:
+            return "長線"
         m = C.DEFAULT_LONG_MODE if x["side"] == "long" else C.DEFAULT_SHORT_MODE
         return f"{m}線"
 
     def head(x):
-        return f"{x['code']} {x['name']}｜{'做多' if x['side'] == 'long' else '放空'}（{mode_lbl(x)}）｜{x['title']}"
+        return f"{x['code']} {x['name']}｜{'做多' if x['side'] == 'long' else '放空'}（{mode_lbl(x)}）"
 
     if ok:
         lines.append(f"\n{ok_head}")
@@ -353,26 +357,29 @@ def message(now, slot, groups, total, why="", mkt=None, data_date=""):
             stop_str = f"停損 {x['stop']:g}" + (f"（{x['stop_method']}）" if x.get("stop_method") else "")
             lines += [
                 f"{idx}. {head(x)}",
-                f"   現價 {x['price']:g}（{word} {x['trigger']:g}）｜{stop_str}",
+                f"   {x['title']}｜現 {x['price']:g}（{word} {x['trigger']:g}）",
+                f"   {stop_str}",
             ]
             for w in x.get("short_warn") or []:
                 lines.append(f"   {w}")
             if x.get("note"):
                 lines.append(f"   參考：{x['note']}")
     if near:
-        lines.append("\n━━━ ⚠️ 價到條件不足（先不進場）━━━")
+        lines.append("\n【⚠️ 價到條件不足】先不進場")
         for x in near:
-            lines += [f"• {head(x)}", f"  原因：{'、'.join(x['miss'])}"]
+            lines += [f"• {head(x)}｜{x['title']}", f"  原因：{'、'.join(x['miss'])}"]
             for w in x.get("short_warn") or []:
                 lines.append(f"  {w}")
     if back:
-        lines.append("\n━━━ ↩️ 曾到拉回（不進場）━━━")
+        lines.append("\n【↩️ 曾到拉回】不進場")
         for x in back:
-            lines.append(f"• {head(x)}｜現價 {x['price']:g}（觸發 {x['trigger']:g}）")
+            lines += [f"• {head(x)}", f"  {x['title']}｜現 {x['price']:g}（觸發 {x['trigger']:g}）"]
     rest = total - len(ok) - len(near) - len(back)
-    foot = [f"其餘 {rest} 檔還沒到觸發價"] if rest > 0 else []
-    foot.append("以 13:30 收盤價為準" if slot == "確認" else "量能是用目前成交量推估全天，早盤通常偏高")
-    lines.append("\n" + "｜".join(foot))
+    if rest > 0:
+        lines.append(f"\n其餘 {rest} 檔還沒到觸發價")
+        lines.append("以 13:30 收盤價為準" if slot == "確認" else "量能是用目前成交量推估全天，早盤通常偏高")
+    else:
+        lines.append("\n以 13:30 收盤價為準" if slot == "確認" else "\n量能是用目前成交量推估全天，早盤通常偏高")
     return lines
 
 
@@ -491,8 +498,8 @@ def main():
                 out.append(f"{head}｜{text}")
                 continue
             g = (price / entry - 1) * side * 100
-            out.append(f"{head}｜現 {price:g}（{g:+.1f}%）｜停損 {stop:g}")
-            out.append(f"  → {text or '續抱，沒有碰到停損、停利條件'}")
+            out.append(f"{head}｜現 {price:g}（{g:+.1f}%）")
+            out.append(f"  停損 {stop:g}｜{text or '續抱'}")
         return out
 
     def hold_lines():
@@ -511,7 +518,7 @@ def main():
     if lines and src == "Yahoo":
         lines.insert(1, "ℹ️ 證交所連不上，這次用 Yahoo 報價（可能延遲幾分鐘），下單前請再看一下現價")
     if lines and held and not share:
-        block = [f"\n━━━ 📋 持股提醒（{len(held)} 檔）━━━"] + (hold_lines() or ["都沒有碰到停損、停利條件，續抱"])
+        block = [f"\n【📋 持股提醒】{len(held)} 檔"] + (hold_lines() or ["都沒有碰到停損、停利條件，續抱"])
         lines[2:2] = block  # 放在結論下面
     url = line_push.dashboard_url()
     if lines and url:
@@ -538,14 +545,14 @@ def main():
         private = [
             f"📋 庫存 {now:%m/%d %H:%M}（只有你收到）",
             (f"📌 {n_bad} 檔要注意，收盤 13:30 前處理" if n_bad else "📌 都沒有碰到停損、停利，續抱"),
-            "━━━━━━━━━━━━━━",
+            "",
         ] + daily_lines()
         ok = line_push.push("\n".join(private), share=False) and ok
     elif share and alerts:
         private = [
             f"📋 持股提醒 {now:%H:%M}（只有你收到）",
             "收盤 13:30 前還來得及處理：",
-            "━━━━━━━━━━━━━━",
+            "",
         ] + hold_lines()
         ok = line_push.push("\n".join(private), share=False) and ok
     if not ok:
@@ -647,7 +654,7 @@ def preview_last_day():
         priv = [
             f"📋 庫存 {now:%m/%d %H:%M}（測試預覽，只有你收到）",
             (f"📌 {n_bad} 檔要注意，收盤 13:30 前處理" if n_bad else "📌 都沒有碰到停損、停利，續抱"),
-            "━━━━━━━━━━━━━━",
+            "",
         ]
         for (level, text), h, price in status:
             side = 1 if h.get("side", "long") == "long" else -1
@@ -659,8 +666,8 @@ def preview_last_day():
                 priv.append(f"{head}｜{text}")
                 continue
             g = (price / entry - 1) * side * 100
-            priv.append(f"{head}｜現 {price:g}（{g:+.1f}%）｜停損 {stop:g}")
-            priv.append(f"  → {text or '續抱，沒有碰到停損、停利條件'}")
+            priv.append(f"{head}｜現 {price:g}（{g:+.1f}%）")
+            priv.append(f"  停損 {stop:g}｜{text or '續抱'}")
         ok = line_push.push("\n".join(priv), share=False) and ok
     if not ok:
         sys.exit(1)
