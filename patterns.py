@@ -57,6 +57,21 @@ def tick(p):
     return 5.0
 
 
+def tick_below(p):
+    """往下跳一檔的升降單位（修正 10/50/100/500/1000 交界減一檔）。"""
+    if p <= 10:
+        return 0.01
+    if p <= 50:
+        return 0.05
+    if p <= 100:
+        return 0.1
+    if p <= 500:
+        return 0.5
+    if p <= 1000:
+        return 1.0
+    return 5.0
+
+
 def round_up(p):
     t = tick(p)
     return round(math.ceil(p / t - 1e-9) * t, 2)
@@ -65,6 +80,16 @@ def round_up(p):
 def round_down(p):
     t = tick(p)
     return round(math.floor(p / t + 1e-9) * t, 2)
+
+
+def step_down(p):
+    """往下退一檔（正確處理階梯交界，如 100.0 -> 99.9、50.0 -> 49.95、500.0 -> 499.5）。"""
+    return round_down(round(p - tick_below(p), 2))
+
+
+def step_up(p):
+    """往上進一檔。"""
+    return round_up(round(p + tick(p), 2))
 
 
 def group(a, t):
@@ -115,10 +140,13 @@ def tangle_window(a, t):
     n = C.TANGLE_DAYS
     if t < n + 20:
         return None
-    days = sum(a.tangled(i) for i in range(t - n + 1, t + 1))
+    s = t - n + 1
+    if len(a.tangled_arr) > t:
+        days = int(a.tangled_arr[s:t + 1].sum())
+    else:
+        days = sum(a.tangled(i) for i in range(s, t + 1))
     if days < n * 0.7:
         return None
-    s = t - n + 1
     hi, lo = a.h[s:t + 1].max(), a.l[s:t + 1].min()
     if hi / lo - 1 > C.TANGLE_WIDTH:
         return None
@@ -142,6 +170,22 @@ def had_trend(a, t, kind, n=60):
 # ------------------------------------------------------------------
 # 進場位置
 # ------------------------------------------------------------------
+def _vol_req(key):
+    """依 config 決定進場量能門檻，回傳 (need_vol, vol_mode, need_vol_ma5)。
+    vol_mode 支援 "none" / "ma5" / "both"（以及單獨設 ENTRY_VOL 時的 "prev"）。"""
+    if not key.startswith("L"):
+        return 0, "none", 0
+    p_req = C.ENTRY_VOL or 0
+    m_req = (C.ENTRY_VOL_L5_MA5 if key == "L5" else C.ENTRY_VOL_MA5) or 0
+    if p_req > 0 and m_req > 0:
+        return p_req, "both", m_req
+    if m_req > 0:
+        return m_req, "ma5", m_req
+    if p_req > 0:
+        return p_req, "prev", 0
+    return 0, "none", 0
+
+
 def find_setups(a, t):
     """回傳 [(key, level, stop, need_vol, note)]。level = 型態本身要突破／跌破的價位（沒有就 None）。"""
     out = []
@@ -160,31 +204,37 @@ def find_setups(a, t):
         if l1.price >= l0.price * 0.97 and neck and not a.ma_down(20, t):
             lvl = max(neck)
             if c[t] < lvl:
-                out.append(("L1", lvl, lvl, C.ENTRY_VOL, f"頸線 {f2(lvl)}，底 {f2(l0.price)}→{f2(l1.price)}"))
+                out.append(("L1", lvl, lvl * (1 - C.STOP_BUFFER), _vol_req("L1")[0],
+                            f"頸線 {f2(lvl)}，底 {f2(l0.price)}→{f2(l1.price)}"))
 
     # L2 回後買上漲：多頭回檔，不破前低、不破月線，明天站回 5 日線
     if tr == BULL and st == -1 and c[t] < ma5 and L and a.ma_up(20, t):
         pull_low = float(l[gs:t + 1].min())
         if pull_low > L[-1].price and (c[gs:t + 1] >= a.ma[20][gs:t + 1]).all():
-            out.append(("L2", None, pull_low, C.ENTRY_VOL, f"回檔低點 {f2(pull_low)}，前低 {f2(L[-1].price)}"))
+            out.append(("L2", None, pull_low, _vol_req("L2")[0],
+                        f"回檔低點 {f2(pull_low)}，前低 {f2(L[-1].price)}"))
 
-    # L3 突破盤整上頸線／L7 假跌破真上漲
+    # L3 突破盤整上頸線／L7 假跌破真上漲（獨立分離）
     if tr == RANGE and bx and not a.ma_down(20, t) and (c[t] > ma60 or a.ma_up(60, t)):
         upper, lower, s = bx
         if lower <= c[t] < upper and not (had_trend(a, t, BEAR) and drawdown_from_high(a, t) >= 0.2):
-            fake = (c[max(s, t - 10):t + 1] < lower).any()
-            key = "L7" if fake else "L3"
-            out.append((key, upper, upper, C.ENTRY_VOL, f"上頸線 {f2(upper)}／下頸線 {f2(lower)}" + ("，曾假跌破" if fake else "")))
+            out.append(("L3", upper, upper * (1 - C.STOP_BUFFER), _vol_req("L3")[0],
+                        f"上頸線 {f2(upper)}／下頸線 {f2(lower)}"))
+            w_s = max(s, t - 5)
+            if (c[w_s:t] < lower).any() or l[t] < lower:
+                fake_lo = float(l[w_s:t + 1].min())
+                out.append(("L7", None, fake_lo, _vol_req("L7")[0],
+                            f"假跌破下頸線 {f2(lower)} 後站回，低點 {f2(fake_lo)}"))
 
     # L4 K 線橫盤（多頭中）或一字底（均線糾結）突破
     tw = tangle_window(a, t)
     fw = flat_window(a, t)
     if tw:
         n, hi, lo = tw
-        out.append(("L4", hi, hi, C.ENTRY_VOL, f"底部狹幅盤整 {n} 天，{f2(lo)}–{f2(hi)}"))
+        out.append(("L4", hi, lo, _vol_req("L4")[0], f"底部狹幅盤整 {n} 天，{f2(lo)}–{f2(hi)}"))
     elif fw and tr == BULL:
         n, hi, lo = fw
-        out.append(("L4", hi, hi, C.ENTRY_VOL, f"K線橫盤 {n} 天，{f2(lo)}–{f2(hi)}"))
+        out.append(("L4", hi, lo, _vol_req("L4")[0], f"K線橫盤 {n} 天，{f2(lo)}–{f2(hi)}"))
 
     # L5 突破大量黑K（3 日內）／強勢股回檔 1～2 天續攻
     if tr == BULL or (c[t] > ma20 and a.ma_up(20, t)):
@@ -195,9 +245,9 @@ def find_setups(a, t):
             big = a.vol_ratio(k) >= C.BIG_VOL and (l[k] < l[k - 1] or c[k] < a.ma[5][k])
             strong = c[k - 1] / c[max(0, k - 11)] - 1 >= 0.10
             if (big or strong) and (c[k:t + 1] <= h[k]).all():
-                out.append(("L5", float(h[k]), float(l[k:t + 1].min()), C.ENTRY_VOL,
+                out.append(("L5", float(h[k]), float(l[k:t + 1].min()), _vol_req("L5")[0],
                             f"{'大量' if big else ''}黑K高點 {f2(h[k])}（{'今天' if k == t else f'{t - k} 天前'}）"))
-            break
+                break
 
     # L6 ABC 修正突破下降切線：多頭（月線向上）修正出頭頭低、底底低，明天突破切線
     if a.ma_up(20, t) and c[t] >= ma20:
@@ -213,8 +263,9 @@ def find_setups(a, t):
                     line = A.price + slope * (np.arange(t + 2) - A.idx)
                     if (c[A.idx + 1:t + 1] <= line[A.idx + 1:t + 1] * 1.01).all():
                         lvl = float(line[t + 1])
-                        out.append(("L6", lvl, lows_after[-1].price, C.ENTRY_VOL,
-                                    f"切線 {f2(A.price)}→{f2(B.price)}，明天約 {lvl:.2f}"))
+                        if c[t] < lvl:
+                            out.append(("L6", lvl, lows_after[-1].price, _vol_req("L6")[0],
+                                        f"切線 {f2(A.price)}→{f2(B.price)}，明天約 {lvl:.2f}"))
 
     # ---------- 空方 ----------
     # S1 盤頭確認：多頭上漲高檔，頭不再過高，明天跌破頸線（最近的底）→ 空頭確認
@@ -224,7 +275,8 @@ def find_setups(a, t):
         if h1.price <= h0.price * 1.03 and neck and not a.ma_up(20, t):
             lvl = min(neck)
             if c[t] > lvl:
-                out.append(("S1", lvl, lvl, 0, f"頸線 {f2(lvl)}，頭 {f2(h0.price)}→{f2(h1.price)}"))
+                out.append(("S1", lvl, lvl * (1 + C.STOP_BUFFER), 0,
+                            f"頸線 {f2(lvl)}，頭 {f2(h0.price)}→{f2(h1.price)}"))
 
     # S2 彈後空下跌：空頭反彈，不過前高、不過月線，明天跌破 5 日線
     if tr == BEAR and st == 1 and c[t] > ma5 and H and a.ma_down(20, t):
@@ -232,21 +284,25 @@ def find_setups(a, t):
         if bounce_hi < H[-1].price and (c[gs:t + 1] <= a.ma[20][gs:t + 1]).all():
             out.append(("S2", None, bounce_hi, 0, f"反彈高點 {f2(bounce_hi)}，前高 {f2(H[-1].price)}"))
 
-    # S3 跌破盤整下頸線／S6 假突破真下跌
+    # S3 跌破盤整下頸線／S6 假突破真下跌（獨立分離）
     if tr == RANGE and bx and not a.ma_up(20, t) and (c[t] < ma60 or a.ma_down(60, t)):
         upper, lower, s = bx
         if lower < c[t] <= upper and not (had_trend(a, t, BULL) and rise_from_low(a, t) >= 0.2):
-            fake = (c[max(s, t - 10):t + 1] > upper).any()
-            key = "S6" if fake else "S3"
-            out.append((key, lower, lower, 0, f"下頸線 {f2(lower)}／上頸線 {f2(upper)}" + ("，曾假突破" if fake else "")))
+            out.append(("S3", lower, lower * (1 + C.STOP_BUFFER), 0,
+                        f"下頸線 {f2(lower)}／上頸線 {f2(upper)}"))
+            w_s = max(s, t - 5)
+            if (c[w_s:t] > upper).any() or h[t] > upper:
+                fake_hi = float(h[w_s:t + 1].max())
+                out.append(("S6", None, fake_hi, 0,
+                            f"假突破上頸線 {f2(upper)} 後跌回，高點 {f2(fake_hi)}"))
 
     # S4 跌破一字底（均線糾結）／空頭中的 K 線橫盤
     if tw:
         n, hi, lo = tw
-        out.append(("S4", lo, lo, 0, f"狹幅盤整 {n} 天，{f2(lo)}–{f2(hi)}"))
+        out.append(("S4", lo, hi, 0, f"狹幅盤整 {n} 天，{f2(lo)}–{f2(hi)}"))
     elif fw and tr == BEAR:
         n, hi, lo = fw
-        out.append(("S4", lo, lo, 0, f"K線橫盤 {n} 天，{f2(lo)}–{f2(hi)}"))
+        out.append(("S4", lo, hi, 0, f"K線橫盤 {n} 天，{f2(lo)}–{f2(hi)}"))
 
     # S5 空頭紅K反彈 1～2 天後，黑K跌破紅K低點
     if tr == BEAR:
@@ -301,24 +357,31 @@ def below_ma20(a, t, trig):
 
 
 def stop_plan(side, trig, level, method):
-    """依型態設停損；離觸發價超過 STOP_MAX 就改用固定 STOP_PCT。回傳 (停損價, 說明)。"""
+    """依型態設停損；不足 STOP_MIN 自動放寬至下限，超過 STOP_MAX 依 STOP_OVER_CAP 夾在上限或改固定 STOP_PCT。
+    回傳 (停損價, 說明)。"""
     if level is not None and level > 0:
         # 突破點剛好就是觸發價時，停損放在下面一檔（做空放上面一檔），避免收在進場價就出場
         if side > 0 and level >= trig:
-            level = trig - tick(trig)
+            level = step_down(trig)
         if side < 0 and level <= trig:
-            level = trig + tick(trig)
+            level = step_up(trig)
         dist = (trig - level) / trig if side > 0 else (level - trig) / trig
-        if 0 <= dist <= C.STOP_MAX:
+        if 0 <= dist < C.STOP_MIN:
+            floor = trig * (1 - C.STOP_MIN) if side > 0 else trig * (1 + C.STOP_MIN)
+            return (round_down(floor) if side > 0 else round_up(floor)), f"{method}（放寬至 {C.STOP_MIN:.0%}）"
+        if C.STOP_MIN <= dist <= C.STOP_MAX:
             return (round_down(level) if side > 0 else round_up(level)), method
+        if dist > C.STOP_MAX and C.STOP_OVER_CAP:
+            cap = trig * (1 - C.STOP_MAX) if side > 0 else trig * (1 + C.STOP_MAX)
+            return (round_down(cap) if side > 0 else round_up(cap)), f"{method}（上限 {C.STOP_MAX:.0%}）"
     fixed = trig * (1 - C.STOP_PCT) if side > 0 else trig * (1 + C.STOP_PCT)
     return (round_down(fixed) if side > 0 else round_up(fixed)), f"固定 {C.STOP_PCT:.0%}"
 
 
 STOP_METHOD = {
-    "L1": "頸線停損", "L2": "轉折低點", "L3": "突破點", "L4": "突破點", "L5": "回檔低點", "L6": "轉折低點",
-    "L7": "突破點", "S1": "頸線停損", "S2": "轉折高點", "S3": "跌破點", "S4": "跌破點", "S5": "反彈高點",
-    "S6": "跌破點",
+    "L1": "頸線停損", "L2": "轉折低點", "L3": "頸線緩衝", "L4": "橫盤下緣", "L5": "回檔低點", "L6": "轉折低點",
+    "L7": "假跌破低點", "S1": "頸線停損", "S2": "轉折高點", "S3": "頸線緩衝", "S4": "橫盤上緣", "S5": "反彈高點",
+    "S6": "假突破高點",
 }
 
 
@@ -334,8 +397,9 @@ def rules_long(a, t, key, trig):
     bad = []
     c, ma20 = a.c, a.ma[20][t]
     kb = a.kbar(t)
-    below = below_ma20(a, t, trig)
-    if trig < ma20 and not C.LONG_BELOW_MA20:
+    m20 = next_ma(a, t, 20, trig)
+    under_m20 = trig < m20
+    if under_m20 and not C.LONG_BELOW_MA20:
         bad.append("盤底還沒突破月線")
     if a.up_streak(t) >= 2:
         bad.append("明天是上漲第3根以上，勿追高")
@@ -343,22 +407,26 @@ def rules_long(a, t, key, trig):
     spread = a.ma[5][t] / ma20 - 1
     if _divergence(a, t, 1) and a.k[t] >= C.KD_HIGH and bias >= C.BIAS_MAX and spread >= C.MA_SPREAD_MAX:
         bad.append("量價背離＋KD高檔＋乖離過大＋均線開口大")
-    above = [x for x in a.w_heads if x > trig]
-    if above and min(above) / trig - 1 <= C.WEEKLY_PRESSURE:
-        bad.append(f"週線壓力 {f2(min(above))} 不到 5%")
-    if not C.LONG_BELOW_MA20 and not bad and (c[t - 10:t + 1] < a.ma[20][t - 10:t + 1]).any() and c[t] < ma20 and trig < ma20:
-        bad.append("回檔跌破月線，還沒站回")
+    if C.USE_WEEKLY_PRESSURE_LONG:
+        above = [x for x in a.w_heads_at(t) if x > trig]
+        if above and min(above) / trig - 1 <= C.WEEKLY_PRESSURE:
+            bad.append(f"週線壓力 {f2(min(above))} 不到 5%")
     if key in ("L2", "L5") and a.trend[t] != BULL:
         bad.append("回檔已跌破前低")
     if a.trend[t] == BEAR and key not in ("L1", "L4", "L6"):
         bad.append("一般空頭的反彈")
-    if below:
-        # 月線下短多：5 日線要站上 10 日線、而且向上
-        m5, m10 = next_ma(a, t, 5, trig), next_ma(a, t, 10, trig)
-        if not (m5 > m10 and m5 > a.ma[5][t]):
-            bad.append("月線下短多：5 日線還沒站上 10 日線向上")
-    elif not aligned_tomorrow(a, t, 1, trig)[0]:
-        bad.append("進場時均線還不是 3 線多排向上")
+    if under_m20:
+        if C.LONG_BELOW_MA20:
+            # 月線下短多：5 日線要站上 10 日線、而且向上
+            m5, m10 = next_ma(a, t, 5, trig), next_ma(a, t, 10, trig)
+            if not (m5 > m10 and m5 > a.ma[5][t]):
+                bad.append("月線下短多：5 日線還沒站上 10 日線向上")
+    elif C.REQUIRE_3LINE:
+        if key not in ("L1", "L4", "L6", "L7") and not aligned_tomorrow(a, t, 1, trig)[0]:
+            bad.append("進場時均線還不是 3 線多排向上")
+    else:
+        if key in ("L2", "L5") and not (m20 > ma20):
+            bad.append("進場時月線還沒向上")
     if a.high_zone[t] and c[t] / c[t - 5] - 1 >= 0.15 and kb["long_red"] and a.vol_ratio(t) >= C.BIG_VOL:
         bad.append("連續急漲的大量長紅K高檔")
     # 高檔爆量長上影線是壓力，離高點不到 5% 先等
@@ -384,7 +452,8 @@ def rules_short(a, t, key, trig):
     bad = []
     c, ma20 = a.c, a.ma[20][t]
     kb = a.kbar(t)
-    if trig > ma20:
+    m20 = next_ma(a, t, 20, trig)
+    if trig > m20:
         bad.append("盤頭還沒跌破月線")
     if a.down_streak(t) >= 2:
         bad.append("明天是下跌第3根以上，勿殺低")
@@ -392,17 +461,21 @@ def rules_short(a, t, key, trig):
     spread = a.ma[5][t] / ma20 - 1
     if _divergence(a, t, -1) and a.k[t] <= C.KD_LOW and bias <= -C.BIAS_MAX and spread <= -C.MA_SPREAD_MAX:
         bad.append("量價背離＋KD低檔＋乖離過大＋均線開口大")
-    below = [x for x in a.w_lows if x < trig]
-    if below and 1 - max(below) / trig <= C.WEEKLY_PRESSURE:
-        bad.append(f"週線支撐 {f2(max(below))} 不到 5%")
-    if not bad and (c[t - 10:t + 1] > a.ma[20][t - 10:t + 1]).any() and c[t] > ma20 and trig > ma20:
-        bad.append("反彈突破月線，還沒跌破")
+    if C.USE_WEEKLY_PRESSURE_SHORT:
+        below = [x for x in a.w_lows_at(t) if x < trig]
+        if below and 1 - max(below) / trig <= C.WEEKLY_PRESSURE:
+            bad.append(f"週線支撐 {f2(max(below))} 不到 5%")
     if key in ("S2", "S5") and a.trend[t] != BEAR:
         bad.append("反彈已突破前高")
     if a.trend[t] == BULL and key not in ("S1", "S4"):
         bad.append("一般多頭的回檔")
-    if not aligned_tomorrow(a, t, -1, trig)[0]:
-        bad.append("進場時均線還不是 3 線空排向下")
+    if trig <= m20:
+        if C.REQUIRE_3LINE:
+            if key not in ("S1", "S4", "S6") and not aligned_tomorrow(a, t, -1, trig)[0]:
+                bad.append("進場時均線還不是 3 線空排向下")
+        else:
+            if key in ("S2", "S5") and not (m20 < ma20):
+                bad.append("進場時月線還沒向下")
     if a.low_zone[t] and 1 - c[t] / c[t - 5] >= 0.15 and kb["long_black"] and a.vol_ratio(t) >= C.BIG_VOL:
         bad.append("連續急跌的大量長黑K低檔")
     return bad
@@ -411,14 +484,14 @@ def rules_short(a, t, key, trig):
 # ------------------------------------------------------------------
 # 打分數（排序用，0～100）
 # ------------------------------------------------------------------
-def score(a, t, side, key, pos, rs, gap, vol_recent, vol_today):
+def score(a, t, side, key, pos, rs, gap, vol_recent, vol_today, three=False, four=False):
     s = 50.0
     ma20 = a.ma[20][t]
     slope = a.ma[20][t] / a.ma[20][t - 5] - 1
     bias = a.c[t] / ma20 - 1
     if side > 0:
         s += {"初升段": 15, "主升段": 5}.get(pos["name"], 0)
-        s += 10 if a.bull_aligned(t) else 0
+        s += 10 if (a.bull_aligned(t) or four) else (5 if three else 0)
         s += max(0.0, min(10.0, slope * 200))
         s -= max(0.0, min(15.0, (bias - 0.08) * 100))
         s += max(0.0, min(10.0, (rs - 50) / 5)) if rs is not None else 0
@@ -431,7 +504,7 @@ def score(a, t, side, key, pos, rs, gap, vol_recent, vol_today):
         s += 3 if key == "L7" else 0
     else:
         s += {"初跌段": 15, "主跌段": 5}.get(pos["name"], 0)
-        s += 10 if a.bear_aligned(t) else 0
+        s += 10 if (a.bear_aligned(t) or four) else (5 if three else 0)
         s += max(0.0, min(10.0, -slope * 200))
         s -= max(0.0, min(15.0, (-bias - 0.08) * 100))
         s += max(0.0, min(10.0, (50 - rs) / 5)) if rs is not None else 0
@@ -440,7 +513,7 @@ def score(a, t, side, key, pos, rs, gap, vol_recent, vol_today):
         tags = {x for x, _ in vol_recent}
         s -= 5 if "止跌量" in tags or "搶反彈量" in tags else 0
         s += 3 if key == "S6" else 0
-    s -= max(0.0, min(5.0, gap * 100))
+    s -= max(0.0, min(8.0, gap * 100))
     return int(round(max(0.0, min(100.0, s))))
 
 
@@ -478,8 +551,11 @@ def evaluate(a, t, rs=None, vol_info=None):
     setups = find_setups(a, t)
     setups.sort(key=lambda s: ORDER.index(s[0]))
     res = {"long": None, "short": None, "excluded": []}
-    for key, level, stop, need_vol, note in setups:
+    for key, level, stop, _nv, note in setups:
         side = 1 if key.startswith("L") else -1
+        enabled = C.ENABLED_LONG if side > 0 else C.ENABLED_SHORT
+        if enabled is not None and key not in enabled:
+            continue
         slot = "long" if side > 0 else "short"
         if res[slot] is not None:
             continue
@@ -491,16 +567,22 @@ def evaluate(a, t, rs=None, vol_info=None):
         bad = rules_long(a, t, key, trig) if side > 0 else rules_short(a, t, key, trig)
         if pos["late"]:
             bad.append(f"位階：{pos['name']}不做")
-        if rs is not None and side > 0 and rs < C.RS_MIN_LONG:
+        if rs is not None and side > 0 and rs < C.RS_MIN_LONG and not (C.EXEMPT_RS_REVERSAL and key == "L1"):
             bad.append(f"強度 {rs} 太弱，做多要強勢股")
-        if rs is not None and side < 0 and rs > C.RS_MAX_SHORT:
+        if rs is not None and side < 0 and rs > C.RS_MAX_SHORT and not (C.EXEMPT_RS_REVERSAL and key == "S1"):
             bad.append(f"強度 {rs} 太強，做空要弱勢股")
+        need_vol, vol_mode, need_vol_ma5 = _vol_req(key)
         fixed = trig * (1 - C.STOP_PCT) if side > 0 else trig * (1 + C.STOP_PCT)
         use, method = stop_plan(side, trig, stop, STOP_METHOD.get(key, "型態停損"))
         three, four = aligned_tomorrow(a, t, side, trig)
-        term = ("4 線" + ("多" if side > 0 else "空") + "排，可做長線") if four else "短線" if three else ""
         if side > 0 and below_ma20(a, t, trig):
             term = "月線下短多"
+        elif four:
+            term = "4 線" + ("多" if side > 0 else "空") + "排，可做長線"
+        elif three:
+            term = "3 線" + ("多" if side > 0 else "空") + "排"
+        else:
+            term = "短線"
         item = {
             "side": slot,
             "key": key,
@@ -510,6 +592,8 @@ def evaluate(a, t, rs=None, vol_info=None):
             "trigger": trig,
             "gap_pct": round(float(gap) * 100, 2),
             "need_vol": need_vol,
+            "vol_mode": vol_mode,
+            "need_vol_ma5": need_vol_ma5,
             "vol5": int(round(float(a.v[t - 4:t + 1].mean()))),
             "vol_ref": int(round(float(a.v[t]))),   # 明天的「昨日量」：做多要 >= need_vol 倍
             "term": term,
@@ -520,7 +604,7 @@ def evaluate(a, t, rs=None, vol_info=None):
                 "ma20": round(float(a.ma[20][t]), 2),
             },
             "stop": {
-                "use": use,          # 建議停損（依型態，超過 10% 改固定 5%）
+                "use": use,          # 建議停損（依型態，下限 STOP_MIN、上限 STOP_MAX）
                 "method": method,
                 "fixed": round_down(fixed) if side > 0 else round_up(fixed),
                 "trend": round(float(stop), 2) if stop else None,
@@ -528,7 +612,7 @@ def evaluate(a, t, rs=None, vol_info=None):
             "position": pos["name"],
             "trend": TREND_NAME[a.trend[t]],
             "rs": rs,
-            "score": score(a, t, side, key, pos, rs, gap, vol_recent, vol_today),
+            "score": score(a, t, side, key, pos, rs, gap, vol_recent, vol_today, three=three, four=four),
             "checks": _checks(a, t, side, key, pos, vol_today, vol_recent, bad),
         }
         if bad:
@@ -539,7 +623,7 @@ def evaluate(a, t, rs=None, vol_info=None):
     return res
 
 
-def entry_bar_ok(a, t, side, trig, need_vol):
+def entry_bar_ok(a, t, side, trig, need_vol, vol_mode=None, need_vol_ma5=0):
     """第 t 天這根 K 是不是合格的進場 K（收盤確認）。回傳 (是否合格, 不合格原因)。"""
     kb = a.kbar(t)
     why = []
@@ -561,12 +645,26 @@ def entry_bar_ok(a, t, side, trig, need_vol):
             why.append("價跌的紅K")
         if kb["lower_ratio"] > C.MAX_SHADOW:
             why.append("下影線超過一半")
-    if need_vol and a.v[t] < need_vol * a.v[t - 1]:
+    if vol_mode == "none":
+        pass
+    elif vol_mode == "ma5":
+        req = need_vol_ma5 or need_vol
+        v5 = float(a.vbase[t]) if a.vbase[t] and not np.isnan(a.vbase[t]) else 0.0
+        if req and v5 > 0 and a.v[t] < req * v5:
+            why.append(f"量只有 5 日均量的 {a.v[t] / v5:.1f} 倍，要 {req} 倍")
+    elif vol_mode == "both":
+        if need_vol and a.v[t] < need_vol * a.v[t - 1]:
+            why.append(f"量只有昨天的 {a.v[t] / max(a.v[t - 1], 1):.1f} 倍，要 {need_vol} 倍")
+        req_m = need_vol_ma5 or need_vol
+        v5 = float(a.vbase[t]) if a.vbase[t] and not np.isnan(a.vbase[t]) else 0.0
+        if req_m and v5 > 0 and a.v[t] < req_m * v5:
+            why.append(f"量只有 5 日均量的 {a.v[t] / v5:.1f} 倍，要 {req_m} 倍")
+    elif need_vol and a.v[t] < need_vol * a.v[t - 1]:
         why.append(f"量只有昨天的 {a.v[t] / max(a.v[t - 1], 1):.1f} 倍，要 {need_vol} 倍")
     return not why, why
 
 
-def confirmed_today(a, rs=None):
+def confirmed_today(a, rs=None, rs_prev=None):
     """昨天收盤後的預備名單裡，今天收盤已經走出合格進場 K 的。"""
     t = a.t
     if t < 2:
@@ -574,18 +672,23 @@ def confirmed_today(a, rs=None):
     from indicators import analyze
 
     out = []
-    y = evaluate(analyze(a.df.iloc[:t]), t - 1, rs)  # 用到昨天為止的資料，跟昨晚的名單一致
+    rs_y = rs if rs_prev is None else rs_prev
+    y = evaluate(analyze(a.df.iloc[:t]), t - 1, rs_y)  # 用到昨天為止的資料，跟昨晚的名單一致
     for slot in ("long", "short"):
         it = y[slot]
         if not it:
             continue
         side = 1 if slot == "long" else -1
-        ok, _ = entry_bar_ok(a, t, side, it["trigger"], it["need_vol"])
+        ok, _ = entry_bar_ok(a, t, side, it["trigger"], it["need_vol"],
+                             it.get("vol_mode"), it.get("need_vol_ma5", 0))
         if ok:
+            entry_px = float(a.c[t])
+            use, method = stop_plan(side, entry_px, it["stop"].get("trend"), STOP_METHOD.get(it["key"], "型態停損"))
             stop_k = float(a.l[t]) if side > 0 else float(a.h[t])
-            fixed = a.c[t] * (1 - C.STOP_PCT) if side > 0 else a.c[t] * (1 + C.STOP_PCT)
-            out.append({**it, "close": round(float(a.c[t]), 2), "entry": round(float(a.c[t]), 2),
-                        "chg_pct": round((a.c[t] / a.c[t - 1] - 1) * 100, 2),
-                        "stop": {**it["stop"], "fixed": round_down(fixed) if side > 0 else round_up(fixed),
+            fixed = entry_px * (1 - C.STOP_PCT) if side > 0 else entry_px * (1 + C.STOP_PCT)
+            out.append({**it, "close": round(entry_px, 2), "entry": round(entry_px, 2),
+                        "chg_pct": round((entry_px / a.c[t - 1] - 1) * 100, 2),
+                        "stop": {**it["stop"], "use": use, "method": method,
+                                 "fixed": round_down(fixed) if side > 0 else round_up(fixed),
                                  "kline": round(stop_k, 2)}})
     return out

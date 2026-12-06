@@ -173,6 +173,44 @@ def test_quiet_and_daily_holdings():
     print("10:55 不推、13:00 每天庫存 OK")
 
 
+def test_market_margin_and_short_cover():
+    """13:00 推播含大盤與融資維持率／VIX、空方強制回補紅字警語、庫存空單回補倒數。"""
+    c_rich = {
+        **cand,
+        "market": {
+            "close": 40963.46, "chg_pct": -2.57, "label": "空頭確認", "capital": "4 成",
+            "allow_long": True, "allow_short": True, "short_blocked_maint": False,
+            "margin": {"amt": 4369.81, "chg5": 68.1, "hot": False, "maint": 169.67,
+                       "vix": 42.77, "washout": "清洗充分", "verdict": "做多偏有利", "level": "good"},
+        },
+        "short": [{
+            **cand["short"][0],
+            "short_warn": ["🔴 11/10 強制回補（剩 5 天，除權息）",
+                           "🔴 全市場可空餘額僅 40 張（資 80／券 40），可能無券可空"],
+        }],
+        "short_cover": {
+            "4401": {"cover_date": "2026-11-07", "end_date": "2026-11-11", "reason": "股東會",
+                     "days_left": 2, "active": False},
+        },
+    }
+    held_short = [{"code": "4401", "name": "丁", "side": "short", "price": 80, "mode": "短",
+                   "advice": {"stop": 84, "sum4": 320}}]
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "candidates.json"), "w") as f:
+            json.dump(c_rich, f)
+        shares.clear()
+        sent = run_at(d, 13, 0, held=held_short)
+        assert len(sent) == 2 and shares == [True, False]
+        pub, priv = sent[0], sent[1]
+        print("\n--- 13:00 公開確認範例 ---\n" + pub)
+        print("\n--- 13:00 私人庫存範例 ---\n" + priv)
+        assert "大盤與籌碼" in pub and "維持率 169.7%" in pub and "VIX 42.77" in pub and "清洗充分" in pub
+        assert "🔴 11/10 強制回補" in pub and "全市場可空餘額僅 40 張" in pub
+        assert "強制回補倒數 2 天" in priv and "🔴4401" in priv
+    print("13:00 大盤融資摘要＋空方強制回補紅字警語 OK")
+
+
 if __name__ == "__main__":
     test_quiet_and_daily_holdings()
+    test_market_margin_and_short_cover()
     test()

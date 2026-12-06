@@ -94,8 +94,10 @@ def pressure(a, t, price, side, lookback=120):
 def _top_signal(a, k, side, gain_k):
     """急漲 3 天以上中長紅K或獲利 20% 以上，出現高檔爆量長黑（開高走低 5% 以上）或爆量長上影線。
     做空反過來：急跌 3 天以上中長黑K或獲利 20%，出現低檔爆量長紅或長下影線。"""
+    if k < 3:
+        return False
     kb = a.kbar(k)
-    big = a.vol_ratio(k) >= C.BIG_VOL
+    big = a.vol_ratio(k) >= C.HUGE_VOL
     if side > 0:
         run = all(a.kbar(j)["long_red"] for j in range(k - 3, k))
         hit = big and ((kb["black"] and (a.o[k] - a.c[k]) / a.o[k] >= 0.05) or kb["upper_ratio"] >= 0.5)
@@ -107,26 +109,28 @@ def _top_signal(a, k, side, gain_k):
 
 def _engulf(a, k, side):
     """長黑吞噬：長黑K把前一根紅K整根吃掉（做空看長紅吞噬）。"""
+    if k < 1:
+        return False
     kb, pv = a.kbar(k), a.kbar(k - 1)
     if side > 0:
         return kb["long_black"] and pv["red"] and a.o[k] >= a.c[k - 1] and a.c[k] <= a.o[k - 1]
     return kb["long_red"] and pv["black"] and a.o[k] <= a.c[k - 1] and a.c[k] >= a.o[k - 1]
 
 
-def evaluate(a, h):
+def evaluate(a, h, t=None):
     """a：這檔股票的 Analysis；h：{code, side, price, date, mode, stop?}。
     mode：短（守 5 日線）、中（守 10 日線）、長（守月線）、飆。
-    回傳 {level, text, reasons, gain, stop, close, ma5, sum4, target, ...}。"""
-    t = a.t
+    回傳 {level, text, reasons, gain, stop, close, ma5, ma10, ma20, sum2, sum4, sum9, sum19, prev2_low, prev2_high, target, ...}。"""
+    t = a.t if t is None else t
     c, o = float(a.c[t]), float(a.o[t])
     side = 1 if h.get("side", "long") == "long" else -1
-    mode = h.get("mode") or "短"
+    mode = h.get("mode") or (C.DEFAULT_LONG_MODE if side > 0 else C.DEFAULT_SHORT_MODE)
     entry = float(h["price"])
-    ei = _entry_index(a, h.get("date", ""))
+    ei = h["_ei"] if "_ei" in h else _entry_index(a, h.get("date", ""))
     days = max(0, t - ei)
 
     def g_at(k):
-        return (a.c[k] / entry - 1) if side > 0 else (entry / a.c[k] - 1)
+        return (a.c[k] / entry - 1) if side > 0 else ((entry - a.c[k]) / entry)
 
     gain = g_at(t)
     try:
@@ -155,34 +159,47 @@ def evaluate(a, h):
         add("出場", "虧損超過 10%，絕對停損")
 
     # 進場後的轉折：做多出現頭頭低、做空出現底底高 → 短線出場，長線續抱
+    # 兩個轉折都必須在進場後形成（p.idx > ei）且當日確認（conf == t），避免被進場前歷史高點誤殺
     turned = False
     if side > 0:
-        hs = [p for p in a.heads(t) if p.conf > ei]
-        prev = [p for p in a.heads(t) if p.conf <= t]
-        turned = bool(hs) and len(prev) >= 2 and prev[-1].price < prev[-2].price
+        hs = [p for p in a.heads(t) if p.idx > ei]
+        turned = len(hs) >= 2 and hs[-1].conf == t and hs[-1].price < hs[-2].price
         why_turn = "收盤出現頭頭低，趨勢改變"
     else:
-        ls = [p for p in a.lows(t) if p.conf > ei]
-        prev = [p for p in a.lows(t) if p.conf <= t]
-        turned = bool(ls) and len(prev) >= 2 and prev[-1].price > prev[-2].price
+        ls = [p for p in a.lows(t) if p.idx > ei]
+        turned = len(ls) >= 2 and ls[-1].conf == t and ls[-1].price > ls[-2].price
         why_turn = "收盤出現底底高，趨勢改變"
     if turned and mode != "長":
         add("出場", why_turn)
 
-    if mode == "飆" and side > 0:
+    if mode == "飆":
         ma3 = float(a.c[t - 2:t + 1].mean())
-        if c < min(a.l[t - 1], a.l[t - 2]):
-            add("出場", "跌破前 2 日低點")
-        if c < ma3:
-            add("出場", f"跌破 3 日均線 {_fmt(ma3)}")
-        if vr >= C.HUGE_VOL and kb["black"] and o > a.c[t - 1]:
-            add("出場", "量大增、開高走低出現黑K，高點已到")
-        elif vr >= C.HUGE_VOL and (a.h[t] / a.l[t] - 1) >= 0.07:
-            add("減碼", "量放大、價大幅震盪，可先出一半")
-        elif kb["black"]:
-            add("警示", "出現黑K，留意明天走勢")
-        if not out:
-            add("續抱", "沒破前 2 日低、沒破 3 日均線、沒出黑K，續抱")
+        if side > 0:
+            if c < min(a.l[t - 1], a.l[t - 2]):
+                add("出場", "跌破前 2 日低點")
+            if c < ma3:
+                add("出場", f"跌破 3 日均線 {_fmt(ma3)}")
+            if vr >= C.HUGE_VOL and kb["black"] and o > a.c[t - 1]:
+                add("出場", "量大增、開高走低出現黑K，高點已到")
+            elif vr >= C.HUGE_VOL and (a.h[t] / a.l[t] - 1) >= 0.07:
+                add("減碼", "量放大、價大幅震盪，可先出一半")
+            elif kb["black"]:
+                add("警示", "出現黑K，留意明天走勢")
+            if not out:
+                add("續抱", "沒破前 2 日低、沒破 3 日均線、沒出黑K，續抱")
+        else:
+            if c > max(a.h[t - 1], a.h[t - 2]):
+                add("出場", "突破前 2 日高點，回補")
+            if c > ma3:
+                add("出場", f"站上 3 日均線 {_fmt(ma3)}，回補")
+            if vr >= C.HUGE_VOL and kb["red"] and o < a.c[t - 1]:
+                add("出場", "量大增、開低走高出現紅K，低點已到")
+            elif vr >= C.HUGE_VOL and (a.h[t] / a.l[t] - 1) >= 0.07:
+                add("減碼", "量放大、價大幅震盪，可先回補一半")
+            elif kb["red"]:
+                add("警示", "出現紅K，留意明天走勢")
+            if not out:
+                add("續抱", "沒破前 2 日高、沒站上 3 日均線、沒出紅K，續抱")
 
     elif mode == "長":
         # 長線守月線；獲利超過 20% 且乖離超過 20%，跌破 10 日線停利；空頭確認先停利
@@ -208,23 +225,31 @@ def evaluate(a, h):
         if _top_signal(a, t - 1, side, g_at(t - 1)) and (c < a.c[t - 1] if side > 0 else c > a.c[t - 1]):
             add("出場", "昨天高檔出現爆量長黑／長上影線，今天續跌，全部出場" if side > 0
                 else "昨天低檔出現爆量長紅／長下影線，今天續漲，全部回補")
-        if _engulf(a, t, side) and (gain >= C.BIG_GAIN or all(a.kbar(j)["long_red" if side > 0 else "long_black"] for j in range(t - 3, t))):
+        if _engulf(a, t, side) and (gain >= C.BIG_GAIN or (t >= 3 and all(a.kbar(j)["long_red" if side > 0 else "long_black"] for j in range(t - 3, t)))):
             add("出場", "長黑吞噬，全部停利" if side > 0 else "長紅吞噬，全部回補")
         elif _top_signal(a, t, side, gain):
             add("減碼", "高檔爆量長黑或長上影線，今天先賣一半，明天再跌就全賣" if side > 0
                 else "低檔爆量長紅或長下影線，今天先回補一半，明天再漲就全補")
         if side > 0:
-            above = [x for x in a.w_heads if x > c]
+            above = [x for x in a.w_heads_at(t) if x > c]
             if c < ma5 and kb["black"] and above and min(above) / c - 1 <= C.WEEKLY_PRESSURE:
                 add("出場", f"接近週線壓力 {_fmt(min(above))}，黑K跌破 5 日線先出場")
+        else:
+            below = [x for x in a.w_lows_at(t) if x < c]
+            if c > ma5 and kb["red"] and below and 1 - max(below) / c <= C.WEEKLY_PRESSURE:
+                add("出場", f"接近週線支撐 {_fmt(max(below))}，紅K站上 5 日線先回補")
         if broke:
             if gain >= C.TAKE_PROFIT:
                 add("出場", f"{'漲' if side > 0 else '跌'}幅超過 10%，收盤{'跌破' if side > 0 else '站上'} {name} {_fmt(line)}，停利")
             elif side > 0 and a.ma_down(60, t):
                 add("出場", f"季線下彎，跌破 {name}先出場")
+            elif side < 0 and a.ma_up(60, t):
+                add("出場", f"季線上揚，站上 {name}先回補")
             else:
                 add("續抱", f"{'漲' if side > 0 else '跌'}幅未達 10%，{'跌破' if side > 0 else '站上'} {name}續抱")
-        if (side < 0 and a.trend[t] == BULL):
+        if side > 0 and a.trend[t] == BEAR:
+            add("出場", "已轉空頭，多單出場")
+        if side < 0 and a.trend[t] == BULL:
             add("出場", "已轉多頭，空單回補")
         if not out:
             if gain >= C.TAKE_PROFIT:
@@ -240,8 +265,6 @@ def evaluate(a, h):
         add("警示", f"接近停損 {_fmt(stop)}")
     if days >= 10 and gain < 0.05 and not exiting():
         add("警示", f"持有 {days} 天{'漲' if side > 0 else '跌'}不到 5%，考慮換強勢股（強勢比漲勢重要）")
-    if side > 0 and a.trend[t] == BEAR and not exiting() and mode != "長":
-        add("警示", "個股已轉空頭，做多要特別小心")
     tgt = pressure(a, t, c, side)
     if tgt and not exiting():
         add("續抱", f"短線目標：{'上方' if side > 0 else '下方'}第 1 個{'壓力' if side > 0 else '支撐'} {_fmt(tgt[0])}（{tgt[1]}），"
@@ -264,8 +287,13 @@ def evaluate(a, h):
         "target": round(tgt[0], 2) if tgt else None,
         "ma5": round(ma5, 2),
         "ma10": round(ma10, 2),
-        "sum4": round(float(a.c[t - 3:t + 1].sum()), 2),  # 明天 5 日線 =（這 4 天收盤＋明天價）÷ 5
-        "sum9": round(float(a.c[t - 8:t + 1].sum()), 2),  # 明天 10 日線
+        "ma20": round(ma20, 2),
+        "sum2": round(float(a.c[t - 1:t + 1].sum()), 2),    # 明天 3 日線 =（近 2 天收盤＋明天價）÷ 3
+        "sum4": round(float(a.c[t - 3:t + 1].sum()), 2),    # 明天 5 日線 =（這 4 天收盤＋明天價）÷ 5
+        "sum9": round(float(a.c[t - 8:t + 1].sum()), 2),    # 明天 10 日線
+        "sum19": round(float(a.c[t - 18:t + 1].sum()), 2),  # 明天 20 日線（月線）
+        "prev2_low": round(float(min(a.l[t], a.l[t - 1])), 2),
+        "prev2_high": round(float(max(a.h[t], a.h[t - 1])), 2),
         "days": days,
     }
 
@@ -278,29 +306,60 @@ def live_check(h, price):
     side = 1 if h.get("side", "long") == "long" else -1
     entry = float(h["price"])
     adv = h.get("advice") or {}
-    mode = h.get("mode") or "短"
+    mode = h.get("mode") or (C.DEFAULT_LONG_MODE if side > 0 else C.DEFAULT_SHORT_MODE)
     stop = float(h.get("stop") or adv.get("stop") or (entry * (1 - C.STOP_PCT) if side > 0 else entry * (1 + C.STOP_PCT)))
-    gain = (price / entry - 1) if side > 0 else (entry / price - 1)
-    if mode == "中" and adv.get("sum9"):
-        line, name = (float(adv["sum9"]) + price) / 10, "10 日線"
-    elif adv.get("sum4") and mode == "短":
-        line, name = (float(adv["sum4"]) + price) / 5, "5 日線"
+    gain = (price / entry - 1) if side > 0 else ((entry - price) / entry)
+
+    if side > 0 and price <= stop:
+        return "出場", f"跌破停損 {_fmt(stop)}，收盤前考慮出場"
+    if side < 0 and price >= stop:
+        return "出場", f"突破停損 {_fmt(stop)}，收盤前考慮回補"
+    if gain <= -C.STOP_MAX:
+        return "出場", f"虧損超過 10%，絕對停損，收盤前考慮{'出場' if side > 0 else '回補'}"
+
+    if mode == "長":
+        ma20 = (float(adv["sum19"]) + price) / 20 if adv.get("sum19") else (float(adv["ma20"]) if adv.get("ma20") else None)
+        ma10 = (float(adv["sum9"]) + price) / 10 if adv.get("sum9") else None
+        if ma20:
+            if side > 0 and price < ma20:
+                return "出場", f"目前跌破月線 {_fmt(ma20)}，長線收盤確認就出場"
+            if side < 0 and price > ma20:
+                return "出場", f"目前站上月線 {_fmt(ma20)}，長線收盤確認就回補"
+            bias = (price / ma20 - 1) * side
+            if gain >= C.BIG_GAIN and bias >= C.LONG_BIAS and ma10:
+                if side > 0 and price < ma10:
+                    return "出場", f"獲利超過 20%、乖離超過 20%，目前跌破 10 日線 {_fmt(ma10)}，收盤確認就停利"
+                if side < 0 and price > ma10:
+                    return "出場", f"獲利超過 20%、乖離超過 20%，目前站上 10 日線 {_fmt(ma10)}，收盤確認就回補"
+    elif mode == "飆":
+        ma3 = (float(adv["sum2"]) + price) / 3 if adv.get("sum2") else None
+        if side > 0:
+            if adv.get("prev2_low") and price < float(adv["prev2_low"]):
+                return "出場", f"跌破前 2 日低點 {_fmt(adv['prev2_low'])}，收盤確認就出場"
+            if ma3 and price < ma3:
+                return "出場", f"跌破 3 日均線 {_fmt(ma3)}，收盤確認就出場"
+        else:
+            if adv.get("prev2_high") and price > float(adv["prev2_high"]):
+                return "出場", f"突破前 2 日高點 {_fmt(adv['prev2_high'])}，收盤確認就回補"
+            if ma3 and price > ma3:
+                return "出場", f"站上 3 日均線 {_fmt(ma3)}，收盤確認就回補"
     else:
-        line = None
-    if side > 0:
-        if price <= stop:
-            return "出場", f"跌破停損 {_fmt(stop)}，收盤前考慮出場"
-        if gain >= C.TAKE_PROFIT and line and price < line:
-            return "出場", f"漲幅超過 10%，目前跌破 {name} {_fmt(line)}，收盤確認就停利"
-        if price <= stop * 1.015:
-            return "警示", f"接近停損 {_fmt(stop)}"
-    else:
-        if price >= stop:
-            return "出場", f"突破停損 {_fmt(stop)}，收盤前考慮回補"
-        if gain >= C.TAKE_PROFIT and line and price > line:
-            return "出場", f"獲利超過 10%，目前站上 {name} {_fmt(line)}，收盤確認就回補"
-        if price >= stop * 0.985:
-            return "警示", f"接近停損 {_fmt(stop)}"
+        if mode == "中" and adv.get("sum9"):
+            line, name = (float(adv["sum9"]) + price) / 10, "10 日線"
+        elif adv.get("sum4") and mode == "短":
+            line, name = (float(adv["sum4"]) + price) / 5, "5 日線"
+        else:
+            line, name = None, ""
+        if gain >= C.TAKE_PROFIT and line:
+            if side > 0 and price < line:
+                return "出場", f"漲幅超過 10%，目前跌破 {name} {_fmt(line)}，收盤確認就停利"
+            if side < 0 and price > line:
+                return "出場", f"獲利超過 10%，目前站上 {name} {_fmt(line)}，收盤確認就回補"
+
+    if side > 0 and price <= stop * 1.015:
+        return "警示", f"接近停損 {_fmt(stop)}"
+    if side < 0 and price >= stop * 0.985:
+        return "警示", f"接近停損 {_fmt(stop)}"
     return None
 
 

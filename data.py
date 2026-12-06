@@ -460,7 +460,12 @@ def chips_summary(chips, n=5):
             else:
                 break
         m = g["margin"].dropna()
+        s = g["short"].dropna() if "short" in g.columns else pd.Series(dtype=float)
         mchg = (m.iloc[-1] / m.iloc[0] - 1) if len(m) >= 2 and m.iloc[0] > 0 else None
+        m_bal = int(round(float(m.iloc[-1]))) if len(m) else None
+        s_bal = int(round(float(s.iloc[-1]))) if len(s) else None
+        avail = max(0, m_bal - (s_bal or 0)) if m_bal is not None else None
+        s_ratio = round((s_bal or 0) / m_bal * 100, 1) if (m_bal is not None and m_bal > 0 and s_bal is not None) else None
         out[code] = {
             "days": int(len(g)),
             "foreign": round(float(g["foreign"].fillna(0).sum()), 1),
@@ -468,7 +473,135 @@ def chips_summary(chips, n=5):
             "total": round(float(g["total"].fillna(0).sum()), 1),
             "streak": streak,              # 三大法人連續買超（正）／賣超（負）幾天
             "margin_chg": None if mchg is None else round(float(mchg), 3),
+            "margin_bal": m_bal,           # 最新融資餘額（張）
+            "short_bal": s_bal,            # 最新融券餘額（張）
+            "short_avail": avail,          # 全市場參考可空餘額（融資 − 融券，張）
+            "short_ratio": s_ratio,        # 券資比（%）
         }
+    return out
+
+
+# ------------------------------------------------------------------
+# 融券停券預告表（最後回補日：上市 BFI84U ＋ 上櫃 tpex_margin_trading_term）
+# ------------------------------------------------------------------
+def _parse_roc_date(val):
+    """解析民國日期（115.12.02 / 115/12/02 / 1151202）或西元 YYYY-MM-DD → dt.date。"""
+    s = str(val or "").strip()
+    if not s:
+        return None
+    m = re.match(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$", s)
+    if m:
+        try:
+            return dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    m = re.match(r"^(\d{2,3})[-/.](\d{1,2})[-/.](\d{1,2})$", s)
+    if m:
+        try:
+            return dt.date(int(m.group(1)) + 1911, int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    digits = re.sub(r"\D", "", s)
+    if len(digits) in (6, 7):
+        y, mo, da = int(digits[:-4]) + 1911, int(digits[-4:-2]), int(digits[-2:])
+        try:
+            return dt.date(y, mo, da)
+        except ValueError:
+            return None
+    return None
+
+
+def _merge_cover(out, code, start_d, end_d, reason, ref_date):
+    """將單筆停券預告併入 out，只保留尚未過期（end_d >= ref_date）且最近的一筆。"""
+    code = str(code or "").strip()
+    if not code or start_d is None:
+        return
+    end_d = end_d or start_d
+    if end_d < ref_date:
+        return
+    days_left = max(0, (start_d - ref_date).days)
+    active = start_d <= ref_date <= end_d
+    rec = {
+        "cover_date": start_d.isoformat(),
+        "end_date": end_d.isoformat(),
+        "reason": str(reason or "").strip() or "停券回補",
+        "days_left": int(days_left),
+        "active": bool(active),
+    }
+    prev = out.get(code)
+    if prev is None or rec["cover_date"] < prev["cover_date"]:
+        out[code] = rec
+
+
+def parse_short_cover_twse(payload, ref_date=None):
+    """解析證交所 BFI84U（rwd JSON 或 OpenAPI list）→ {代號: {cover_date, end_date, reason, days_left, active}}。"""
+    ref = ref_date or dt.date.today()
+    out = {}
+    if isinstance(payload, list):
+        for r in payload:
+            _merge_cover(out, r.get("Code"), _parse_roc_date(r.get("StartDate")),
+                         _parse_roc_date(r.get("EndDate")), r.get("Reason"), ref)
+        return out
+    if isinstance(payload, dict) and payload.get("stat") in (None, "OK"):
+        for r in payload.get("data") or []:
+            if len(r) >= 4:
+                _merge_cover(out, r[0], _parse_roc_date(r[2]), _parse_roc_date(r[3]),
+                             r[4] if len(r) > 4 else "", ref)
+    return out
+
+
+def parse_short_cover_tpex(rows, ref_date=None):
+    """解析櫃買中心 tpex_margin_trading_term OpenAPI list → {代號: {...}}。"""
+    ref = ref_date or dt.date.today()
+    out = {}
+    if not isinstance(rows, list):
+        return out
+    for r in rows:
+        code = r.get("SecuritiesCompanyCode") or r.get("Code")
+        sd = _parse_roc_date(r.get("ShortSaleSuspensionStartDate") or r.get("StartDate"))
+        ed = _parse_roc_date(r.get("ShortSaleSuspensionEndDate") or r.get("EndDate"))
+        _merge_cover(out, code, sd, ed, r.get("Reason"), ref)
+    return out
+
+
+def fetch_short_cover_twse(ref_date=None):
+    ref = ref_date or dt.date.today()
+    for url in (
+        "https://www.twse.com.tw/rwd/zh/marginTrading/BFI84U?response=json",
+        "https://openapi.twse.com.tw/v1/exchangeReport/BFI84U",
+    ):
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=20)
+            if r.status_code == 200:
+                got = parse_short_cover_twse(r.json(), ref)
+                if got:
+                    return got
+        except Exception:  # noqa: BLE001
+            continue
+    return {}
+
+
+def fetch_short_cover_tpex(ref_date=None):
+    ref = ref_date or dt.date.today()
+    try:
+        r = requests.get("https://www.tpex.org.tw/openapi/v1/tpex_margin_trading_term",
+                         headers=HEADERS, timeout=TPEX_TIMEOUT)
+        if r.status_code == 200:
+            return parse_short_cover_tpex(r.json(), ref)
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
+
+
+def fetch_short_cover(ref_date=None):
+    """抓上市＋上櫃融券停券預告表（最後回補日）。抓不到回傳空 dict，不影響選股。"""
+    ref = ref_date or dt.date.today()
+    out = {}
+    for src in (fetch_short_cover_twse(ref), fetch_short_cover_tpex(ref)):
+        for code, rec in src.items():
+            prev = out.get(code)
+            if prev is None or rec["cover_date"] < prev["cover_date"]:
+                out[code] = rec
     return out
 
 
@@ -625,8 +758,11 @@ def load():
 def save(df):
     os.makedirs(os.path.dirname(DATA_FILE), exist_ok=True)
     dates = sorted(df["date"].unique())[-config.HISTORY_DAYS:]
-    df = df[df["date"].isin(dates)].sort_values(["code", "date"])
-    df.to_csv(DATA_FILE, index=False, compression="gzip", float_format="%.4g")
+    df = df[df["date"].isin(dates)].sort_values(["code", "date"]).copy()
+    for col in ("open", "high", "low", "close"):
+        df[col] = df[col].round(2)
+    df["volume"] = df["volume"].round(3)
+    df.to_csv(DATA_FILE, index=False, compression="gzip")
 
 
 def update(today: dt.date):
@@ -723,9 +859,10 @@ def update(today: dt.date):
 
 
 # ------------------------------------------------------------------
-# 大盤融資（上市融資金額）：每天補到 data/margin_hist.csv，算濾網用
+# 大盤融資（上市融資金額、全市場維持率）與台指 VIX：每天補到 data/margin_hist.csv
 # ------------------------------------------------------------------
 MARGIN_HIST = os.path.join(os.path.dirname(__file__), "data", "margin_hist.csv")
+MARGIN_HIST_COLS = ["date", "margin_amt", "margin_lots", "maint", "vix"]
 
 
 def _summary_amount(tables):
@@ -742,8 +879,57 @@ def _summary_amount(tables):
     return None
 
 
+def _margin_all_lots(fields, data):
+    """全市場（含 ETF）融資今日餘額張數 → {代號: (True, 融資張, None)}，算全市場維持率用。"""
+    ic = _find_col(fields, "代號")
+    if ic is None:
+        return {}
+    bal = _cols_named(fields, "今日餘額")
+    m_col = bal[0] if bal else _col_all(fields, ["資餘額"], exclude=("前",))
+    if m_col is None:
+        return {}
+    out = {}
+    for r in data or []:
+        if len(r) <= max(ic, m_col):
+            continue
+        code = str(r[ic]).strip()
+        mb = _num(r[m_col])
+        if code and mb and mb > 0:
+            out[code] = (True, mb, None)
+    return out
+
+
+def fetch_twse_close_all(day: dt.date):
+    """上市全證券（含 ETF）收盤價 → {代號: 收盤價}，用來精算全市場融資維持率。"""
+    url = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX"
+    params = {"date": day.strftime("%Y%m%d"), "type": "ALLBUT0999", "response": "json"}
+    j = requests.get(url, params=params, headers=HEADERS, timeout=30).json()
+    if j.get("stat") != "OK":
+        return {}
+    tables = j.get("tables") or []
+    if not tables and "fields9" in j:
+        tables = [{"fields": j["fields9"], "data": j["data9"]}]
+    out = {}
+    for t in tables:
+        fields = t.get("fields") or []
+        ic = _find_col(fields, "證券代號", "代號")
+        icl = _find_col(fields, "收盤")
+        if ic is None or icl is None:
+            continue
+        for r in t.get("data") or []:
+            if len(r) <= max(ic, icl):
+                continue
+            code = str(r[ic]).strip()
+            px = _num(r[icl])
+            if code and px and px > 0:
+                out[code] = px
+        if out:
+            return out
+    return out
+
+
 def fetch_margin_summary(day):
-    """回傳 (融資金額億元, {代號: (可融券, 融資張, 融券張)})；還沒公布回傳 (None, {})。"""
+    """回傳 (融資金額億元, {代號: (可融券, 融資張, 融券張)} 含 ETF)；還沒公布回傳 (None, {})。"""
     url = "https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN"
     j = requests.get(url, params={"date": day.strftime("%Y%m%d"), "selectType": "ALL", "response": "json"},
                      headers=HEADERS, timeout=30).json()
@@ -753,14 +939,55 @@ def fetch_margin_summary(day):
     per = {}
     for t in tables:
         if _find_col(t.get("fields") or [], "代號") is not None and len(t.get("data") or []) > 50:
-            per = _margin_table(t["fields"], t["data"])
+            per = _margin_all_lots(t["fields"], t["data"])
             break
     return _summary_amount(tables), per
 
 
+def fetch_vix_month(month: dt.date):
+    """期交所官方台指 VIX 月檔（近 4 個月）→ {dt.date: 收盤 VIX}。"""
+    url = f"https://www.taifex.com.tw/file/taifex/Dailydownload/vix/log2data/{month:%Y%m}new.txt"
+    r = requests.get(url, headers=HEADERS, timeout=20)
+    if r.status_code != 200 or "404" in r.text[:200]:
+        return {}
+    out = {}
+    for ln in r.text.splitlines():
+        parts = ln.strip().split()
+        if len(parts) >= 3 and len(parts[0]) == 8 and parts[0].isdigit():
+            try:
+                d = dt.date(int(parts[0][:4]), int(parts[0][4:6]), int(parts[0][6:8]))
+                v = float(parts[2])
+                if v > 0:
+                    out[d] = round(v, 2)
+            except ValueError:
+                continue
+    return out
+
+
+def fetch_vix_day(day: dt.date):
+    """期交所官方台指 VIX 單日 15 秒檔 → 收盤 VIX（13:45 最後一筆），抓不到回傳 None。"""
+    url = "https://www.taifex.com.tw/cht/7/getVixData"
+    r = requests.get(url, params={"filesname": day.strftime("%Y%m%d")}, headers=HEADERS, timeout=20)
+    if r.status_code != 200:
+        return None
+    val = None
+    for ln in r.text.splitlines():
+        parts = ln.strip().split()
+        if len(parts) >= 3 and parts[0] == day.strftime("%Y%m%d") and parts[1].isdigit():
+            try:
+                v = float(parts[-1])
+                if v > 0:
+                    val = round(v, 2)
+            except ValueError:
+                continue
+    return val
+
+
 def update_margin_hist(prices, dates, max_new=5):
-    """補最近幾天的上市融資金額、融資張數、估算維持率。抓不到（晚上還沒公布）下次再補。"""
-    old = pd.read_csv(MARGIN_HIST, parse_dates=["date"]) if os.path.exists(MARGIN_HIST) else pd.DataFrame(columns=["date"])
+    """補最近幾天的上市融資金額、融資張數、全市場維持率（含 ETF）與台指 VIX。抓不到下次再補。"""
+    old = pd.read_csv(MARGIN_HIST, parse_dates=["date"]) if os.path.exists(MARGIN_HIST) else pd.DataFrame(columns=MARGIN_HIST_COLS)
+    if "vix" not in old.columns:
+        old["vix"] = None
     have = set(old["date"].dt.date) if len(old) else set()
     want = [d for d in list(dates)[-15:] if d not in have][-max_new:]
     rows = []
@@ -774,16 +1001,248 @@ def update_margin_hist(prices, dates, max_new=5):
             print(f"{d} 大盤融資還沒公布，下次再補")
             time.sleep(SLEEP)
             continue
-        day = prices[prices["date"] == pd.Timestamp(d)].set_index("code")["close"]
-        mv = sum((v[1] or 0) * 1000 * day.get(c) for c, v in per.items() if v[1] and c in day.index)
+        # 優先用全證券收盤（含 ETF）計算精確全市場融資維持率，失敗則退回普通股估算×換算係數
+        close_all = {}
+        try:
+            time.sleep(SLEEP)
+            close_all = fetch_twse_close_all(d)
+        except Exception:  # noqa: BLE001
+            close_all = {}
+        if close_all:
+            mv = sum((v[1] or 0) * 1000 * close_all[c] for c, v in per.items() if v[1] and c in close_all)
+            maint = round(mv / (amt * 1e8) * 100, 2) if mv else None
+        else:
+            day = prices[prices["date"] == pd.Timestamp(d)].set_index("code")["close"]
+            mv = sum((v[1] or 0) * 1000 * day.get(c) for c, v in per.items() if v[1] and c in day.index)
+            maint = round(mv / (amt * 1e8) * 100 * config.MARGIN_MAINT_SCALE, 2) if mv else None
         rows.append({"date": pd.Timestamp(d), "margin_amt": round(amt, 2),
                      "margin_lots": int(sum(v[1] or 0 for v in per.values())),
-                     "maint": round(mv / (amt * 1e8) * 100, 1) if mv else None})
+                     "maint": maint, "vix": None})
         time.sleep(SLEEP)
-    df = pd.concat([old, pd.DataFrame(rows)], ignore_index=True) if rows else old
+    df = pd.concat([old, pd.DataFrame(rows)], ignore_index=True) if rows else old.copy()
+    changed = bool(rows)
     if len(df):
         df["date"] = pd.to_datetime(df["date"])
-        df = df.drop_duplicates("date", keep="last").sort_values("date")
-        if rows:
-            df.to_csv(MARGIN_HIST, index=False)
+        df = df.drop_duplicates("date", keep="last").sort_values("date").reset_index(drop=True)
+        # 補齊近期缺漏的台指 VIX（當月與上月）
+        recent_missing = df.tail(45)
+        miss_dates = set(recent_missing.loc[recent_missing["vix"].isna(), "date"].dt.date)
+        if miss_dates:
+            vix_map = {}
+            months = sorted({dt.date(d.year, d.month, 1) for d in miss_dates})
+            for m0 in months:
+                try:
+                    vix_map.update(fetch_vix_month(m0))
+                except Exception as e:  # noqa: BLE001
+                    print(f"台指 VIX {m0:%Y-%m} 抓取失敗：{type(e).__name__}")
+                time.sleep(1)
+            latest_d = max(miss_dates)
+            if latest_d not in vix_map:
+                try:
+                    v_last = fetch_vix_day(latest_d)
+                    if v_last is not None:
+                        vix_map[latest_d] = v_last
+                except Exception as e:  # noqa: BLE001
+                    print(f"台指 VIX {latest_d} 單日抓取失敗：{type(e).__name__}")
+            if vix_map:
+                for i, d_ts in enumerate(df["date"]):
+                    d_dt = d_ts.date()
+                    if pd.isna(df.at[i, "vix"]) and d_dt in vix_map:
+                        df.at[i, "vix"] = vix_map[d_dt]
+                        changed = True
+        if changed:
+            cols = [c for c in MARGIN_HIST_COLS if c in df.columns]
+            os.makedirs(os.path.dirname(MARGIN_HIST), exist_ok=True)
+            df[cols].to_csv(MARGIN_HIST, index=False)
     return df
+
+
+# ------------------------------------------------------------------
+# 官方除權息表與歷史股價還原（存成 data/exrights.csv）
+# ------------------------------------------------------------------
+EXRIGHTS_FILE = os.path.join(os.path.dirname(__file__), "data", "exrights.csv")
+EXRIGHTS_COLS = ["date", "code", "market", "pre_close", "ref_price", "kind"]
+
+
+def _ex_date(s):
+    """解析民國／西元除權息日期（如 '115年07月01日'、'115/07/01'、'2026-07-01'）。"""
+    m = re.match(r"(\d{2,4})\D+(\d{1,2})\D+(\d{1,2})", str(s).strip())
+    if not m:
+        return None
+    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    try:
+        return dt.date(y + 1911 if y < 1911 else y, mo, d)
+    except ValueError:
+        return None
+
+
+def _exrights_rows(fields, data, market):
+    id_date = _find_col(fields, "日期")
+    id_code = _find_col(fields, "代號")
+    id_pre = _find_col(fields, "前收盤價")
+    id_ref = _find_col(fields, "參考價", exclude=("減除",))
+    # 精確找「權/息」，避免被「除權息日期」「權值」「息值」等欄位誤中
+    id_kind = next((i for i, f in enumerate(fields) if str(f).replace(" ", "") == "權/息"), None)
+    if None in (id_date, id_code, id_pre, id_ref):
+        return []
+    out = []
+    for r in data or []:
+        if len(r) <= max(id_date, id_code, id_pre, id_ref):
+            continue
+        code = str(r[id_code]).strip()
+        if not _is_common_stock(code):
+            continue
+        d = _ex_date(r[id_date])
+        pre_c = _num(r[id_pre])
+        ref_c = _num(r[id_ref])
+        if d is None or not pre_c or not ref_c or pre_c <= 0 or ref_c <= 0:
+            continue
+        kind = str(r[id_kind]).strip() if id_kind is not None and len(r) > id_kind else ""
+        out.append([d, code, market, round(pre_c, 4), round(ref_c, 4), kind])
+    return out
+
+
+def fetch_exrights_twse(start: dt.date, end: dt.date):
+    """上市除權息計算結果表（證交所 TWT49U）。"""
+    url = "https://www.twse.com.tw/rwd/zh/exRight/TWT49U"
+    params = {"startDate": start.strftime("%Y%m%d"), "endDate": end.strftime("%Y%m%d"), "response": "json"}
+    j = requests.get(url, params=params, headers=HEADERS, timeout=30).json()
+    if j.get("stat") not in (None, "OK"):
+        return []
+    tables = j.get("tables") or [{"fields": j.get("fields"), "data": j.get("data")}]
+    for t in tables:
+        fields = t.get("fields") or []
+        if _find_col(fields, "代號") is not None and _find_col(fields, "前收盤價") is not None:
+            return _exrights_rows(fields, t.get("data") or [], "tse")
+    return []
+
+
+def fetch_exrights_tpex(start: dt.date, end: dt.date):
+    """上櫃除權息計算結果表（櫃買中心 exDailyQ_result.php）。"""
+    url = "https://www.tpex.org.tw/web/stock/exright/dailyquo/exDailyQ_result.php"
+    params = {
+        "l": "zh-tw",
+        "d": f"{start.year - 1911}/{start.month:02d}/{start.day:02d}",
+        "ed": f"{end.year - 1911}/{end.month:02d}/{end.day:02d}",
+        "o": "json",
+    }
+    j = requests.get(url, params=params, headers=HEADERS, timeout=TPEX_TIMEOUT).json()
+    for t in j.get("tables") or []:
+        fields = t.get("fields") or []
+        if _find_col(fields, "代號") is not None and _find_col(fields, "前收盤價") is not None:
+            return _exrights_rows(fields, t.get("data") or [], "otc")
+    data = j.get("aaData") or []
+    if data:
+        fields = ["除權息日期", "代號", "名稱", "除權息前收盤價", "除權息參考價", "權值", "息值", "權值+息值", "權/息"]
+        return _exrights_rows(fields, data, "otc")
+    return []
+
+
+def load_exrights():
+    if os.path.exists(EXRIGHTS_FILE):
+        return pd.read_csv(EXRIGHTS_FILE, dtype={"code": str}, parse_dates=["date"])
+    return pd.DataFrame(columns=EXRIGHTS_COLS)
+
+
+def update_exrights(start: dt.date, end: dt.date):
+    """更新上市＋上櫃除權息表至 data/exrights.csv。已有歷史時僅增量抓最近 14 天。"""
+    old = load_exrights()
+    if len(old) and old["date"].min().date() <= start + dt.timedelta(days=30):
+        fetch_start = max(start, end - dt.timedelta(days=14))
+    else:
+        fetch_start = start
+    rows = []
+    cur = fetch_start
+    while cur <= end:
+        nxt = min(end, cur + dt.timedelta(days=180))
+        for name, fn in (("TWSE", fetch_exrights_twse), ("TPEX", fetch_exrights_tpex)):
+            try:
+                rows += fn(cur, nxt)
+            except Exception as e:  # noqa: BLE001
+                print(f"除權息 {name} ({cur}..{nxt}) 抓取失敗：{type(e).__name__}")
+            time.sleep(SLEEP)
+        cur = nxt + dt.timedelta(days=1)
+    if rows:
+        new = pd.DataFrame(rows, columns=EXRIGHTS_COLS)
+        new["date"] = pd.to_datetime(new["date"])
+        df = pd.concat([old, new], ignore_index=True) if len(old) else new
+        df = df.drop_duplicates(["date", "code"], keep="last").sort_values(["date", "code"]).reset_index(drop=True)
+        os.makedirs(os.path.dirname(EXRIGHTS_FILE), exist_ok=True)
+        df.to_csv(EXRIGHTS_FILE, index=False)
+        return df
+    return old
+
+
+def apply_adjusted(df, exrights=None):
+    """依官方除權息表將歷史 OHLC 往回還原（最新一日還原因子為 1.0，不改變最新收盤價）。
+    上櫃歷史若由 Yahoo 補齊（已做過配股分割調整），自動偵測 abs(prev_c / pre_c - 1) > 0.02
+    改用 ref_price / prev_c，避免雙重除權。"""
+    import numpy as np
+
+    if df is None or df.empty:
+        return df
+    if exrights is None:
+        exrights = load_exrights()
+    if exrights is None or exrights.empty:
+        return df.copy()
+
+    out = df.copy()
+    ex = exrights.copy()
+    ex["code"] = ex["code"].astype(str)
+    ex["date"] = pd.to_datetime(ex["date"])
+
+    # 按代號分組查詢除權息事件
+    ev_by_code = {}
+    for code, g in ex.sort_values("date").groupby("code"):
+        ev_by_code[code] = list(zip(
+            g["date"].to_numpy(dtype="datetime64[ns]"),
+            g["pre_close"].to_numpy(float),
+            g["ref_price"].to_numpy(float),
+        ))
+
+    o = out["open"].to_numpy(float, copy=True)
+    h = out["high"].to_numpy(float, copy=True)
+    l = out["low"].to_numpy(float, copy=True)
+    c = out["close"].to_numpy(float, copy=True)
+    dates_all = out["date"].to_numpy(dtype="datetime64[ns]")
+    markets_all = out["market"].to_numpy() if "market" in out.columns else None
+
+    codes_series = out["code"].astype(str)
+    relevant = codes_series.isin(ev_by_code)
+    if not relevant.any():
+        return out
+
+    # 僅對有除權息紀錄的股票計算還原因子
+    idx_positions = np.flatnonzero(relevant.to_numpy())
+    sub_codes = codes_series.iloc[idx_positions]
+    for code, grp in pd.Series(idx_positions).groupby(sub_codes.to_numpy()):
+        pos_arr = grp.to_numpy()
+        d_sub = dates_all[pos_arr]
+        order = np.argsort(d_sub)
+        pos_arr = pos_arr[order]
+        d_sub = d_sub[order]
+        c_sub = c[pos_arr]
+        mk = str(markets_all[pos_arr[-1]]) if markets_all is not None else ""
+        factors = np.ones(len(pos_arr), dtype=float)
+        changed = False
+        for ev_d, pre_c, ref_c in ev_by_code[code]:
+            if ev_d <= d_sub[0] or ev_d > d_sub[-1]:
+                continue
+            k = int(np.searchsorted(d_sub, ev_d))
+            if k <= 0 or k >= len(pos_arr):
+                continue
+            prev_c = float(c_sub[k - 1])
+            ratio = ref_c / pre_c
+            if mk == "otc" and prev_c > 0 and abs(prev_c / pre_c - 1) > 0.02 and ref_c <= prev_c * 1.02:
+                ratio = ref_c / prev_c
+            if 0 < ratio <= 1.05:
+                factors[:k] *= ratio
+                changed = True
+        if changed:
+            o[pos_arr] = np.round(o[pos_arr] * factors, 2)
+            h[pos_arr] = np.round(h[pos_arr] * factors, 2)
+            l[pos_arr] = np.round(l[pos_arr] * factors, 2)
+            c[pos_arr] = np.round(c[pos_arr] * factors, 2)
+
+    out["open"], out["high"], out["low"], out["close"] = o, h, l, c
+    return out
