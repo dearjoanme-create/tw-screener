@@ -348,6 +348,352 @@
     }
    ],
    "source": "證交所"
+  },
+  {
+   "time": "13:01",
+   "slot": "確認",
+   "results": [
+    {
+     "code": "2597",
+     "name": "潤弘",
+     "side": "long",
+     "title": "突破大量黑K",
+     "trigger": 203.0,
+     "price": 196.5,
+     "status": "未到",
+     "miss": [
+      "今天跌 1.3%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 443,
+     "stop": 196.5,
+     "stop_method": "回檔低點（放寬至 3%）",
+     "note": "KD 還沒轉強",
+     "term": "4 線多排，可做長線",
+     "short_warn": []
+    },
+    {
+     "code": "1477",
+     "name": "聚陽",
+     "side": "long",
+     "title": "突破大量黑K",
+     "trigger": 265.0,
+     "price": 251.5,
+     "status": "未到",
+     "miss": [
+      "今天跌 1.4%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 775,
+     "stop": 253.0,
+     "stop_method": "回檔低點",
+     "note": "KD 還沒轉強",
+     "term": "4 線多排，可做長線",
+     "short_warn": []
+    },
+    {
+     "code": "5521",
+     "name": "工信",
+     "side": "long",
+     "title": "突破盤整上頸線",
+     "trigger": 11.65,
+     "price": 11.65,
+     "status": "成形",
+     "miss": [],
+     "proj_vol": 3581,
+     "stop": 11.3,
+     "stop_method": "頸線緩衝（放寬至 3%）",
+     "note": "",
+     "term": "4 線多排，可做長線",
+     "short_warn": []
+    },
+    {
+     "code": "2504",
+     "name": "國產",
+     "side": "long",
+     "title": "突破盤整上頸線",
+     "trigger": 32.8,
+     "price": 31.6,
+     "status": "未到",
+     "miss": [
+      "今天跌 0.6%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 904,
+     "stop": 31.8,
+     "stop_method": "頸線緩衝（放寬至 3%）",
+     "note": "KD 還沒轉強",
+     "term": "3 線多排",
+     "short_warn": []
+    },
+    {
+     "code": "2367",
+     "name": "燿華",
+     "side": "long",
+     "title": "突破大量黑K",
+     "trigger": 45.95,
+     "price": 40.45,
+     "status": "未到",
+     "miss": [
+      "今天跌 5.3%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 19504,
+     "stop": 42.6,
+     "stop_method": "回檔低點",
+     "note": "KD 還沒轉強",
+     "term": "3 線多排",
+     "short_warn": []
+    },
+    {
+     "code": "3305",
+     "name": "昇貿",
+     "side": "long",
+     "title": "突破大量黑K",
+     "trigger": 112.0,
+     "price": 101.0,
+     "status": "未到",
+     "miss": [
+      "今天跌 4.7%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 2333,
+     "stop": 105.0,
+     "stop_method": "回檔低點",
+     "note": "KD 還沒轉強",
+     "term": "3 線多排",
+     "short_warn": []
+    },
+    {
+     "code": "3711",
+     "name": "日月光投控",
+     "side": "long",
+     "title": "突破大量黑K",
+     "trigger": 619.0,
+     "price": 545.0,
+     "status": "未到",
+     "miss": [
+      "今天跌 5.9%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 13712,
+     "stop": 579.0,
+     "stop_method": "回檔低點",
+     "note": "KD 還沒轉強",
+     "term": "3 線多排",
+     "short_warn": []
+    },
+    {
+     "code": "3380",
+     "name": "明泰",
+     "side": "long",
+     "title": "回後買上漲",
+     "trigger": 28.75,
+     "price": 27.15,
+     "status": "未到",
+     "miss": [
+      "今天跌 2.9%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 1326,
+     "stop": 27.85,
+     "stop_method": "轉折低點",
+     "note": "KD 還沒轉強",
+     "term": "3 線多排",
+     "short_warn": []
+    },
+    {
+     "code": "1210",
+     "name": "大成",
+     "side": "long",
+     "title": "突破盤整上頸線",
+     "trigger": 52.9,
+     "price": 51.3,
+     "status": "未到",
+     "miss": [
+      "今天跌 0.6%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 647,
+     "stop": 51.3,
+     "stop_method": "頸線緩衝（放寬至 3%）",
+     "note": "KD 還沒轉強",
+     "term": "3 線多排",
+     "short_warn": []
+    },
+    {
+     "code": "5243",
+     "name": "乙盛-KY",
+     "side": "long",
+     "title": "突破大量黑K",
+     "trigger": 83.7,
+     "price": 77.7,
+     "status": "未到",
+     "miss": [
+      "今天跌 4.2%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 1226,
+     "stop": 80.6,
+     "stop_method": "回檔低點",
+     "note": "KD 還沒轉強",
+     "term": "3 線多排",
+     "short_warn": []
+    },
+    {
+     "code": "2404",
+     "name": "漢唐",
+     "side": "long",
+     "title": "突破大量黑K",
+     "trigger": 1025.0,
+     "price": 945.0,
+     "status": "未到",
+     "miss": [
+      "今天跌 3.1%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 824,
+     "stop": 972.0,
+     "stop_method": "回檔低點",
+     "note": "KD 還沒轉強",
+     "term": "3 線多排",
+     "short_warn": []
+    },
+    {
+     "code": "5876",
+     "name": "上海商銀",
+     "side": "long",
+     "title": "突破盤整上頸線",
+     "trigger": 53.1,
+     "price": 50.8,
+     "status": "未到",
+     "miss": [
+      "今天跌 1.2%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 4656,
+     "stop": 51.5,
+     "stop_method": "頸線緩衝（放寬至 3%）",
+     "note": "KD 還沒轉強",
+     "term": "短線",
+     "short_warn": []
+    },
+    {
+     "code": "2855",
+     "name": "統一證",
+     "side": "long",
+     "title": "突破大量黑K",
+     "trigger": 50.8,
+     "price": 48.7,
+     "status": "未到",
+     "miss": [
+      "今天跌 2.2%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 1985,
+     "stop": 49.25,
+     "stop_method": "回檔低點（放寬至 3%）",
+     "note": "KD 還沒轉強",
+     "term": "短線",
+     "short_warn": []
+    },
+    {
+     "code": "3149",
+     "name": "正達",
+     "side": "long",
+     "title": "突破大量黑K",
+     "trigger": 69.0,
+     "price": 60.3,
+     "status": "未到",
+     "miss": [
+      "今天跌 7.2%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 3052,
+     "stop": 65.0,
+     "stop_method": "回檔低點",
+     "note": "KD 還沒轉強",
+     "term": "短線",
+     "short_warn": []
+    },
+    {
+     "code": "4540",
+     "name": "全球傳動",
+     "side": "long",
+     "title": "突破大量黑K",
+     "trigger": 58.5,
+     "price": 52.2,
+     "status": "未到",
+     "miss": [
+      "今天跌 4.2%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 1612,
+     "stop": 54.1,
+     "stop_method": "回檔低點",
+     "note": "KD 還沒轉強",
+     "term": "3 線多排",
+     "short_warn": []
+    },
+    {
+     "code": "6271",
+     "name": "同欣電",
+     "side": "long",
+     "title": "突破大量黑K",
+     "trigger": 229.0,
+     "price": 199.0,
+     "status": "未到",
+     "miss": [
+      "今天跌 8.7%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 2688,
+     "stop": 216.5,
+     "stop_method": "回檔低點",
+     "note": "KD 還沒轉強",
+     "term": "3 線多排",
+     "short_warn": []
+    },
+    {
+     "code": "2332",
+     "name": "友訊",
+     "side": "long",
+     "title": "突破大量黑K",
+     "trigger": 18.8,
+     "price": 16.8,
+     "status": "未到",
+     "miss": [
+      "今天跌 4.0%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 5045,
+     "stop": 17.45,
+     "stop_method": "回檔低點",
+     "note": "KD 還沒轉強",
+     "term": "3 線多排",
+     "short_warn": []
+    },
+    {
+     "code": "6278",
+     "name": "台表科",
+     "side": "long",
+     "title": "突破大量黑K",
+     "trigger": 205.0,
+     "price": 171.5,
+     "status": "未到",
+     "miss": [
+      "今天跌 10.0%，要漲 2% 以上",
+      "目前收黑K（要收紅K）"
+     ],
+     "proj_vol": 5817,
+     "stop": 190.5,
+     "stop_method": "回檔低點",
+     "note": "KD 還沒轉強",
+     "term": "短線",
+     "short_warn": []
+    }
+   ],
+   "source": "證交所"
   }
  ]
 }
