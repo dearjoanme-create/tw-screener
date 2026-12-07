@@ -644,7 +644,7 @@ def preview_last_day():
     if url:
         lines.append(f"完整清單：{url}")
 
-    ok = line_push.push("\n".join(lines), share=False)
+    ok = line_push.push("\n".join(lines), share=False, discord=True)
     held = holdings.fetch()
     if held and C.PUSH_HOLDINGS_DAILY:
         status = []

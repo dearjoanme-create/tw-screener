@@ -36,6 +36,7 @@ jobs:
           HOLDINGS_URL: ${{ secrets.HOLDINGS_URL }}
           HOLDINGS_SECRET: ${{ secrets.HOLDINGS_SECRET }}
           LINE_SHARE_IDS: ${{ secrets.LINE_SHARE_IDS }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: python check.py ${{ (github.event_name == 'workflow_dispatch' && inputs.preview == 'true') && '--preview' || '' }}
       - name: 存檔
         if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.preview == 'true') }}   # 前面出錯也要把已經抓到的資料存起來

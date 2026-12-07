@@ -382,13 +382,30 @@ if __name__ == "__main__":
 def test_share_push():
     import line_push
     calls = []
-    fake = lambda url, headers, json, timeout: calls.append(json["to"]) or mock.Mock(status_code=200)  # noqa: E731
-    env = {"LINE_CHANNEL_ACCESS_TOKEN": "t", "LINE_USER_ID": "Uowner", "LINE_SHARE_IDS": "Ufriend, Uowner"}
+    d_calls = []
+
+    def fake(url, headers=None, json=None, timeout=30):
+        if "discord.invalid" in url:
+            d_calls.append(json["content"])
+            return mock.Mock(status_code=204, text="")
+        calls.append(json["to"])
+        return mock.Mock(status_code=200, text="")
+
+    env = {"LINE_CHANNEL_ACCESS_TOKEN": "t", "LINE_USER_ID": "Uowner", "LINE_SHARE_IDS": "Ufriend, Uowner",
+           "DISCORD_WEBHOOK_URL": "https://discord.invalid/api/webhooks/1/x"}
     with mock.patch.dict(os.environ, env), mock.patch.object(line_push.requests, "post", side_effect=fake):
-        assert line_push.push("hi") and calls == ["Uowner"]
+        # 私人訊息（share=False）：只推 LINE 給自己，不發 Discord
+        assert line_push.push("private") and calls == ["Uowner"] and d_calls == []
         calls.clear()
-        assert line_push.push("hi", share=True) and calls == ["Uowner", "Ufriend"]
-    print("推播給朋友 OK")
+        # 13:00 確認通知（share=True）：同步推 LINE 給朋友 + 發 Discord
+        assert line_push.push("public", share=True) and calls == ["Uowner", "Ufriend"] and d_calls == ["public"]
+        calls.clear()
+        d_calls.clear()
+        # 預覽（share=False, discord=True）：LINE 只推自己 + 同步測試 Discord
+        long_msg = "\n".join(f"line-{i:03d}-" + "x" * 40 for i in range(60))
+        assert line_push.push(long_msg, share=False, discord=True) and calls == ["Uowner"] and len(d_calls) >= 2
+        assert all(len(c) <= line_push.DISCORD_MAX_LEN for c in d_calls)
+    print("推播給朋友與 Discord 同步（含長文分段、私人不進 Discord）OK")
 
 
 test_share_push()
