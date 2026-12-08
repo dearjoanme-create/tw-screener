@@ -287,21 +287,22 @@ def test_backtest_sheet_export():
     assert log_rows[0]["勝負"] == "賺" and log_rows[0]["淨報酬%"] == 19.56 and log_rows[0]["市場"] == "上市"
     assert log_rows[1]["勝負"] == "賠" and log_rows[1]["多空"] == "空"
     assert log_rows[2]["勝負"] == "持有中" and log_rows[2]["出場日"] == "" and log_rows[2]["市場"] == "上櫃"
-    # 驗證公式欄位對齊（F=多空, G=型態, Q=持有天數, S=淨報酬%, T=勝負）
-    assert stat_rows[0]["分類"] == "全體合計" and "'新版回測紀錄'!T2:T" in stat_rows[0]["賺"]
-    assert stat_rows[1]["分類"] == "做多合計" and "'新版回測紀錄'!F2:F,\"多\"" in stat_rows[1]["賺"]
-    assert any(r["分類"] == "L2" and "'新版回測紀錄'!G2:G,$B5" in r["賺"] for r in stat_rows)
-    assert any("槽等權投組" in r["分類"] for r in stat_rows)
+    # 驗證公式欄位對齊（F=多空, G=型態, S=淨報酬%, T=勝負）與白話統計欄位
+    assert stat_rows[0]["區塊"] == "整體表現" and stat_rows[0]["項目"] == "全部交易合計"
+    assert "'新版回測紀錄'!T2:T" in stat_rows[0]["賺幾次"]
+    assert stat_rows[1]["項目"].startswith("做多合計") and "'新版回測紀錄'!F2:F,\"多\"" in stat_rows[1]["賺幾次"]
+    assert any("L2" in r["項目"] and "'新版回測紀錄'!G2:G,\"L2\"" in r["賺幾次"] for r in stat_rows)
+    assert any(r["區塊"] == "30萬實戰" and "30萬 →" in r["白話解讀"] for r in stat_rows)
 
     posted = []
     with mock.patch.object(holdings, "_cfg", return_value=("https://example.invalid", "sec")), \
          mock.patch.object(journal, "_post", side_effect=lambda body: posted.append(body) or {"ok": True}):
         B.export_to_sheet(trades, all_dates, cost=0.0044)
-    # 兩個月份（2026-01, 2026-02）+ 一張統計分頁 = 3 次呼叫
+    # 兩個月份（2026-01, 2026-02）+ 一張白話統計分頁 = 3 次呼叫
     assert len(posted) == 3
     assert [p["sheet"] for p in posted] == [B.SHEET_LOG_NAME, B.SHEET_LOG_NAME, B.SHEET_STAT_NAME]
     assert [p["match"] for p in posted[:2]] == [{"月份": "2026-01"}, {"月份": "2026-02"}]
-    assert posted[2]["match"] == {"批次": "方案B+F4"}
+    assert posted[2]["match"] == {"版本": "方案B+F4"}
     print("回測試算表匯出格式與公式 OK")
 
 

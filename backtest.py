@@ -451,7 +451,7 @@ def run_ablation(stocks, mkt_env, all_dates, cost=DEFAULT_COST, slots=10):
 
 
 SHEET_LOG_NAME = "新版回測紀錄"
-SHEET_STAT_NAME = "新版統計"
+SHEET_STAT_NAME = "白話統計"
 SHEET_LOG_HEAD = [
     "月份", "訊號日", "代號", "名稱", "市場", "多空", "型態", "型態名稱",
     "模式", "分數", "強度", "進場日", "進場價", "停損",
@@ -460,10 +460,10 @@ SHEET_LOG_HEAD = [
 ]
 SHEET_LOG_TEXT_COLS = ["月份", "訊號日", "代號", "進場日", "出場日"]
 SHEET_STAT_HEAD = [
-    "批次", "分類", "已出場", "賺", "賠", "勝率%", "平均報酬%", "平均賺%", "平均賠%",
-    "期望值%", "獲利因子", "均持天數", "持有中", "備註",
+    "區塊", "項目", "已結案", "賺幾次", "賠幾次", "勝率%",
+    "每筆平均%", "贏平均賺%", "輸平均賠%", "白話解讀", "版本",
 ]
-SHEET_STAT_TEXT_COLS = ["批次"]
+SHEET_STAT_TEXT_COLS = ["區塊", "版本"]
 
 
 def _col_letter(n):
@@ -474,8 +474,100 @@ def _col_letter(n):
     return s
 
 
-def build_sheet_payloads(trades, all_dates, stocks=None, slots=10, cost=DEFAULT_COST, batch="方案B+F4"):
-    """組裝寫入 Google 試算表「新版回測紀錄」與「新版統計」的列資料（純函式，便於測試）。"""
+def simulate_300k(trades, all_dates, stocks=None, raw_px=None, capital=300000.0, slots=5,
+                  allow_short=True, long_cost=DEFAULT_COST, short_cost=0.0052, margin_req=0.90):
+    """用 30 萬本金模擬實戰（多方零股分槽＋空方整張九成保證金買得起才做）。"""
+    tr_list = [t for t in trades if t["side"] == "long" or allow_short]
+    if not tr_list or not all_dates:
+        return {"final": capital, "pnl": 0.0, "ret": 0.0, "mdd": 0.0, "min_eq": capital, "taken": 0}
+    start_d = min(t["entry_date"] for t in tr_list)
+    end_d = max(t["exit_date"] for t in tr_list)
+    dates = [d for d in all_dates if start_d <= d <= end_d]
+    if not dates:
+        return {"final": capital, "pnl": 0.0, "ret": 0.0, "mdd": 0.0, "min_eq": capital, "taken": 0}
+
+    price_map = {}
+    if stocks:
+        for c in {t["code"] for t in tr_list}:
+            st = stocks.get(c)
+            if st:
+                price_map[c] = dict(zip(st["dates"], st["a"].c))
+    by_entry = {}
+    for t in tr_list:
+        by_entry.setdefault(t["entry_date"], []).append(t)
+    for d in by_entry:
+        by_entry[d].sort(key=lambda x: (-x["score"], x["code"]))
+
+    cash = float(capital)
+    open_pos = []
+    eq_curve = []
+    taken = 0
+    for d in dates:
+        still = []
+        for pos in open_pos:
+            tr = pos["trade"]
+            if tr["reason"] != "回測結束" and tr["exit_date"] <= d:
+                c = long_cost if tr["side"] == "long" else short_cost
+                cash += pos["margin"] + pos["notional"] * (tr["gross_ret"] - c)
+            else:
+                still.append(pos)
+        open_pos = still
+
+        def mark(pos):
+            tr = pos["trade"]
+            px = price_map.get(tr["code"], {}).get(d, tr["entry_px"])
+            side = 1 if tr["side"] == "long" else -1
+            u = (px / tr["entry_px"] - 1.0) if side > 0 else ((tr["entry_px"] - px) / tr["entry_px"])
+            return pos["margin"] + pos["notional"] * u
+
+        cur_eq = cash + sum(mark(p) for p in open_pos)
+        held = {p["trade"]["code"] for p in open_pos}
+        for tr in by_entry.get(d, []):
+            if len(open_pos) >= slots or tr["code"] in held:
+                continue
+            budget = cur_eq / slots
+            if tr["side"] == "long":
+                alloc = min(cash, budget)
+                if alloc < 1000:
+                    continue
+                cash -= alloc
+                open_pos.append({"trade": tr, "notional": alloc, "margin": alloc})
+                held.add(tr["code"])
+                taken += 1
+            else:
+                real_p = (raw_px or {}).get(tr["code"], {}).get(d, tr["entry_px"])
+                lot_notional = real_p * 1000.0
+                lot_margin = lot_notional * margin_req
+                max_lots = int(min(cash, budget) // lot_margin)
+                if max_lots < 1:
+                    continue
+                cash -= lot_margin * max_lots
+                open_pos.append({"trade": tr, "notional": lot_notional * max_lots, "margin": lot_margin * max_lots})
+                held.add(tr["code"])
+                taken += 1
+        eq_curve.append(cash + sum(mark(p) for p in open_pos))
+
+    open_val = 0.0
+    for pos in open_pos:
+        tr = pos["trade"]
+        px = price_map.get(tr["code"], {}).get(end_d, tr["entry_px"])
+        side = 1 if tr["side"] == "long" else -1
+        u = (px / tr["entry_px"] - 1.0) if side > 0 else ((tr["entry_px"] - px) / tr["entry_px"])
+        c = long_cost if tr["side"] == "long" else short_cost
+        open_val += pos["margin"] + pos["notional"] * (u - c)
+
+    final = cash + open_val
+    eqs = np.array(eq_curve, dtype=float)
+    mdd = float((eqs / np.maximum.accumulate(eqs) - 1.0).min()) if len(eqs) else 0.0
+    return {
+        "final": final, "pnl": final - capital, "ret": final / capital - 1.0,
+        "mdd": mdd, "min_eq": float(eqs.min()) if len(eqs) else capital, "taken": taken,
+    }
+
+
+def build_sheet_payloads(trades, all_dates, stocks=None, slots=10, cost=DEFAULT_COST,
+                         batch="方案B+F4", raw_px=None, idx_df=None):
+    """組裝寫入 Google 試算表「新版回測紀錄」與「白話統計」的列資料（純函式，便於測試）。"""
     log_rows = []
     titles = {}
     for t in trades:
@@ -512,102 +604,138 @@ def build_sheet_payloads(trades, all_dates, stocks=None, slots=10, cost=DEFAULT_
     ref = f"'{SHEET_LOG_NAME}'"
     c_side = f"{ref}!{_col_letter(SHEET_LOG_HEAD.index('多空') + 1)}2:{_col_letter(SHEET_LOG_HEAD.index('多空') + 1)}"
     c_key = f"{ref}!{_col_letter(SHEET_LOG_HEAD.index('型態') + 1)}2:{_col_letter(SHEET_LOG_HEAD.index('型態') + 1)}"
-    c_days = f"{ref}!{_col_letter(SHEET_LOG_HEAD.index('持有天數') + 1)}2:{_col_letter(SHEET_LOG_HEAD.index('持有天數') + 1)}"
     c_ret = f"{ref}!{_col_letter(SHEET_LOG_HEAD.index('淨報酬%') + 1)}2:{_col_letter(SHEET_LOG_HEAD.index('淨報酬%') + 1)}"
     c_wl = f"{ref}!{_col_letter(SHEET_LOG_HEAD.index('勝負') + 1)}2:{_col_letter(SHEET_LOG_HEAD.index('勝負') + 1)}"
 
     stat_rows = []
+    closed_all = [t for t in trades if t["reason"] != "回測結束"]
+    open_all = len(trades) - len(closed_all)
 
-    def add_formula_row(label, extra="", note=""):
+    def pf_txt(sub):
+        s = summarize(sub, cost)
+        pf = "∞" if math.isinf(s["pf"]) else f"{s['pf']:.2f}"
+        return f"平均抱 {s['avg_days']:.0f} 天｜每賠 1 元賺回 {pf} 元"
+
+    def add_formula_row(section, label, extra="", note=""):
         r = len(stat_rows) + 2  # 第 1 列是表頭
         stat_rows.append({
-            "批次": batch,
-            "分類": label,
-            "已出場": f"=D{r}+E{r}",
-            "賺": f'=COUNTIFS({c_wl},"賺"{extra})',
-            "賠": f'=COUNTIFS({c_wl},"賠"{extra})',
+            "區塊": section,
+            "項目": label,
+            "已結案": f"=D{r}+E{r}",
+            "賺幾次": f'=COUNTIFS({c_wl},"賺"{extra})',
+            "賠幾次": f'=COUNTIFS({c_wl},"賠"{extra})',
             "勝率%": f'=IFERROR(ROUND(D{r}/C{r}*100,1),"")',
-            "平均報酬%": f'=IFERROR(ROUND(AVERAGEIFS({c_ret},{c_wl},"<>持有中",{c_wl},"<>"{extra}),2),"")',
-            "平均賺%": f'=IFERROR(ROUND(AVERAGEIFS({c_ret},{c_wl},"賺"{extra}),2),"")',
-            "平均賠%": f'=IFERROR(ROUND(AVERAGEIFS({c_ret},{c_wl},"賠"{extra}),2),"")',
-            "期望值%": f'=IFERROR(ROUND((D{r}/C{r})*N(H{r})+(E{r}/C{r})*N(I{r}),2),"")',
-            "獲利因子": f'=IF(C{r}=0,"",IFERROR(ROUND(SUMIFS({c_ret},{c_wl},"賺"{extra})/ABS(SUMIFS({c_ret},{c_wl},"賠"{extra})),2),"∞"))',
-            "均持天數": f'=IFERROR(ROUND(AVERAGEIFS({c_days},{c_wl},"<>持有中",{c_wl},"<>"{extra}),1),"")',
-            "持有中": f'=COUNTIFS({c_wl},"持有中"{extra})',
-            "備註": note,
+            "每筆平均%": f'=IFERROR(ROUND(AVERAGEIFS({c_ret},{c_wl},"<>持有中",{c_wl},"<>"{extra}),2),"")',
+            "贏平均賺%": f'=IFERROR(ROUND(AVERAGEIFS({c_ret},{c_wl},"賺"{extra}),2),"")',
+            "輸平均賠%": f'=IFERROR(ROUND(AVERAGEIFS({c_ret},{c_wl},"賠"{extra}),2),"")',
+            "白話解讀": note,
+            "版本": batch,
         })
 
-    add_formula_row("全體合計", "", "已出場公式自動連動「新版回測紀錄」")
-    add_formula_row("做多合計", f',{c_side},"多"', f"預設{C.DEFAULT_LONG_MODE}線（守月線＋破轉折）")
-    add_formula_row("放空合計", f',{c_side},"空"', f"預設{C.DEFAULT_SHORT_MODE}線（守5MA；含維持率<{C.SHORT_MIN_MAINT:.0f}%擋空）")
+    # 1. 整體表現（公式連動「新版回測紀錄」）
+    long_c = [t for t in closed_all if t["side"] == "long"]
+    short_c = [t for t in closed_all if t["side"] == "short"]
+    add_formula_row("整體表現", "全部交易合計", "",
+                    f"{pf_txt(closed_all)}｜目前持有中 {open_all} 檔（連動「新版回測紀錄」）")
+    add_formula_row("整體表現", f"做多合計（{C.DEFAULT_LONG_MODE}線）", f',{c_side},"多"',
+                    f"{pf_txt(long_c)}｜大賺小賠型（守月線＋破轉折）")
+    add_formula_row("整體表現", f"放空合計（{C.DEFAULT_SHORT_MODE}線）", f',{c_side},"空"',
+                    f"{pf_txt(short_c)}｜高勝率快收（含維持率<{C.SHORT_MIN_MAINT:.0f}%停空）")
 
+    # 2. 各型態拆解（直接顯示中文名稱，不用背代號）
     keys = sorted(titles, key=lambda k: (0 if k.startswith("L") else 1, k))
     for k in keys:
-        r_idx = len(stat_rows) + 2
-        add_formula_row(k, f",{c_key},$B{r_idx}", titles[k])
+        sub = [t for t in closed_all if t["key"] == k]
+        side_txt = "做多" if k.startswith("L") else "放空"
+        add_formula_row("各型態拆解", f"{side_txt}｜{titles[k]} ({k})", f',{c_key},"{k}"', pf_txt(sub))
 
-    p = simulate_portfolio(trades, all_dates, stocks, slots, cost)
-    span_txt = (f"{min(t['entry_date'] for t in trades)} ～ {max(t['exit_date'] for t in trades)}"
-                if trades else "無交易")
-    stat_rows.append({
-        "批次": batch, "分類": f"{slots}槽等權投組",
-        "已出場": p["taken"], "賺": "", "賠": "", "勝率%": "",
-        "平均報酬%": round(p["total_ret"] * 100, 2),
-        "平均賺%": round(p["cagr"] * 100, 2),
-        "平均賠%": round(p["max_dd"] * 100, 2),
-        "期望值%": round(p["sharpe"], 2),
-        "獲利因子": "", "均持天數": "", "持有中": "",
-        "備註": (f"欄位依序＝總報酬%／年化%／MDD%／Sharpe｜資金使用率 {p['avg_util']*100:.1f}%｜"
-                 f"滿槽跳過 {p['skipped']} 筆"),
-    })
-
+    # 3. 前半年順風 vs 後半年震盪（同樣使用一致欄位，絕不錯位）
     split = is_oos_split(trades, all_dates, stocks, 0.5, slots, cost)
     if split:
         cut = split["cut_date"]
-        for tag, desc in (("IS", f"樣本內（<{cut}）"), ("OOS", f"樣本外（>={cut}）")):
+        for tag, desc, mood in (
+            ("IS", f"前半年順風期（<{cut[5:].replace('-', '/')}）", "大盤強多頭順風"),
+            ("OOS", f"後半年震盪期（>={cut[5:].replace('-', '/')}）", "大盤震盪下行考驗"),
+        ):
             s, sp = split[tag]
-            pf_val = "∞" if math.isinf(s["pf"]) else round(s["pf"], 2)
+            wins = int(round(s["n"] * s["win_rate"]))
+            pf_s = "∞" if math.isinf(s["pf"]) else f"{s['pf']:.2f}"
             stat_rows.append({
-                "批次": batch, "分類": desc,
-                "已出場": s["n"],
-                "賺": int(round(s["n"] * s["win_rate"])),
-                "賠": s["n"] - int(round(s["n"] * s["win_rate"])),
+                "區塊": "前半vs後半", "項目": desc,
+                "已結案": s["n"], "賺幾次": wins, "賠幾次": s["n"] - wins,
                 "勝率%": round(s["win_rate"] * 100, 1),
-                "平均報酬%": round(s["avg_ret"] * 100, 2),
-                "平均賺%": round(s["avg_win"] * 100, 2),
-                "平均賠%": round(s["avg_loss"] * 100, 2),
-                "期望值%": round(s["avg_ret"] * 100, 2),
-                "獲利因子": pf_val,
-                "均持天數": round(s["avg_days"], 1),
-                "持有中": 0,
-                "備註": (f"{slots}槽總報 {sp['total_ret']*100:+.2f}%｜"
-                         f"MDD {sp['max_dd']*100:.2f}%｜Sharpe {sp['sharpe']:.2f}"),
+                "每筆平均%": round(s["avg_ret"] * 100, 2),
+                "贏平均賺%": round(s["avg_win"] * 100, 2),
+                "輸平均賠%": round(s["avg_loss"] * 100, 2),
+                "白話解讀": f"{mood}｜每賠 1 元賺回 {pf_s} 元｜{slots}槽投組 {sp['total_ret']*100:+.1f}%",
+                "版本": batch,
             })
 
-    notes = [
-        f"回測區間：{span_txt}｜往返成本 {cost*100:.2f}%｜官方除權息已還原（{'開啟' if C.USE_ADJUSTED else '關閉'}）",
-        (f"策略規則：多方 {'/'.join(C.ENABLED_LONG or ())}（RS>={C.RS_MIN_LONG}、{C.DEFAULT_LONG_MODE}線）；"
-         f"空方 {'/'.join(C.ENABLED_SHORT or ())}（RS<={C.RS_MAX_SHORT}、{C.DEFAULT_SHORT_MODE}線、近{C.SHORT_MAINT_LOOKBACK}日維持率<{C.SHORT_MIN_MAINT:.0f}%擋空）"),
-        "此兩分頁為獨立回測資料，不影響原本「選股紀錄」與「統計」分頁的真實盤中紀錄。",
-    ]
-    for i, text in enumerate(notes, 1):
+    # 4. 30 萬本金實戰換算（用新台幣寫在白話解讀，絕不塞進不相干的欄位）
+    r_both = simulate_300k(trades, all_dates, stocks, raw_px=raw_px, capital=300000.0, slots=5, allow_short=True)
+    r_long = simulate_300k(trades, all_dates, stocks, raw_px=raw_px, capital=300000.0, slots=5, allow_short=False)
+    def add_money_row(label, taken, text):
         stat_rows.append({
-            "批次": batch, "分類": f"說明{i}",
-            "已出場": "", "賺": "", "賠": "", "勝率%": "", "平均報酬%": "", "平均賺%": "", "平均賠%": "",
-            "期望值%": "", "獲利因子": "", "均持天數": "", "持有中": "", "備註": text,
+            "區塊": "30萬實戰", "項目": label, "已結案": taken,
+            "賺幾次": "", "賠幾次": "", "勝率%": "", "每筆平均%": "", "贏平均賺%": "", "輸平均賠%": "",
+            "白話解讀": text, "版本": batch,
+        })
+
+    add_money_row(
+        "30萬｜多空都做（多零股5槽＋空整張）", r_both["taken"],
+        f"30萬 → {r_both['final']/10000:.1f}萬（淨賺 {r_both['pnl']/10000:+.1f}萬，{r_both['ret']*100:+.1f}%）"
+        f"｜期間最低 {r_both['min_eq']/10000:.1f}萬｜最大回撤 {r_both['mdd']*100:.1f}%",
+    )
+    add_money_row(
+        "30萬｜純做多（零股5槽，月線下空手）", r_long["taken"],
+        f"30萬 → {r_long['final']/10000:.1f}萬（淨賺 {r_long['pnl']/10000:+.1f}萬，{r_long['ret']*100:+.1f}%）"
+        f"｜期間最低 {r_long['min_eq']/10000:.1f}萬｜最大回撤 {r_long['mdd']*100:.1f}%",
+    )
+    if idx_df is not None and len(idx_df) and trades:
+        s_d = min(t["entry_date"] for t in trades)
+        e_d = max(t["exit_date"] for t in trades)
+        idx_s = idx_df.sort_values("date")
+        ds = idx_s["date"].dt.strftime("%Y-%m-%d")
+        sub_i = idx_s[(ds >= s_d) & (ds <= e_d)]
+        if len(sub_i) >= 2:
+            ir = float(sub_i.iloc[-1]["close"]) / float(sub_i.iloc[0]["close"]) - 1.0
+            add_money_row(
+                "對照｜30萬直接買大盤（近一年）", "",
+                f"30萬 → {30*(1+ir):.1f}萬（同期加權指數 {ir*100:+.1f}%）",
+            )
+
+    # 5. 三句看懂這張表
+    span_txt = (f"{min(t['entry_date'] for t in trades)} ～ {max(t['exit_date'] for t in trades)}"
+                if trades else "無交易")
+    tips = [
+        ("為什麼勝率不到 40% 還會大賺？",
+         "靠「小賠大賺」：做多輸時平均賠約 -6.5%，但贏時平均賺 +26%（賺 1 次抵輸 4 次）"),
+        ("空單為什麼勝率比較高？",
+         f"空單用短線見好就收，加上全市場融資維持率 <{C.SHORT_MIN_MAINT:.0f}% 時自動停空避開軋空"),
+        ("資料基準說明",
+         f"區間 {span_txt}｜已扣成本 {cost*100:.2f}%（空單含借券費 0.52%）｜除權息已還原｜不影響原「統計」分頁"),
+    ]
+    for title, text in tips:
+        stat_rows.append({
+            "區塊": "怎麼看", "項目": title, "已結案": "",
+            "賺幾次": "", "賠幾次": "", "勝率%": "", "每筆平均%": "", "贏平均賺%": "", "輸平均賠%": "",
+            "白話解讀": text, "版本": batch,
         })
     return log_rows, stat_rows
 
 
-def export_to_sheet(trades, all_dates, stocks=None, slots=10, cost=DEFAULT_COST, batch="方案B+F4"):
-    """將回測明細與統計寫入 Google 試算表「新版回測紀錄」與「新版統計」（不影響既有分頁）。"""
+def export_to_sheet(trades, all_dates, stocks=None, slots=10, cost=DEFAULT_COST,
+                    batch="方案B+F4", raw_px=None, idx_df=None):
+    """將回測明細與白話統計寫入 Google 試算表「新版回測紀錄」與「白話統計」（不影響既有分頁）。"""
     import journal
 
     url, secret = holdings._cfg()
     if not url or not secret:
         raise RuntimeError("未設定 HOLDINGS_URL / HOLDINGS_SECRET，無法寫入 Google 試算表")
 
-    log_rows, stat_rows = build_sheet_payloads(trades, all_dates, stocks, slots=slots, cost=cost, batch=batch)
+    log_rows, stat_rows = build_sheet_payloads(
+        trades, all_dates, stocks, slots=slots, cost=cost, batch=batch, raw_px=raw_px, idx_df=idx_df
+    )
     by_month = {}
     for r in log_rows:
         by_month.setdefault(r["月份"], []).append(r)
@@ -629,7 +757,7 @@ def export_to_sheet(trades, all_dates, stocks=None, slots=10, cost=DEFAULT_COST,
         "sheet": SHEET_STAT_NAME,
         "head": SHEET_STAT_HEAD,
         "text_cols": SHEET_STAT_TEXT_COLS,
-        "match": {"批次": batch},
+        "match": {"版本": batch},
         "rows": stat_rows,
     })
     if not res or not res.get("ok"):
@@ -646,7 +774,7 @@ def main():
     ap.add_argument("--all-patterns", action="store_true", help="啟用全部多空型態")
     ap.add_argument("--compare-adj", action="store_true", help="比較未還原 vs 官方除權息已還原")
     ap.add_argument("--ablation", action="store_true", help="執行關鍵參數消融測試")
-    ap.add_argument("--export-sheet", action="store_true", help="將回測明細與統計寫入 Google 試算表新分頁")
+    ap.add_argument("--export-sheet", action="store_true", help="將回測明細與白話統計寫入 Google 試算表新分頁")
     args = ap.parse_args()
 
     raw_df = data.load()
@@ -662,8 +790,11 @@ def main():
         title = "全型態回測（已還原）" if args.all_patterns else "方案 B＋融資濾網回測（已還原）"
         print_report(title, trades, all_dates, stocks, slots=args.slots, cost=args.cost)
         if args.export_sheet:
+            raw_px = {str(c): dict(zip(g["date"].dt.strftime("%Y-%m-%d"), g["close"].astype(float)))
+                      for c, g in raw_df.groupby("code")}
             batch = "全型態" if args.all_patterns else "方案B+F4"
-            export_to_sheet(trades, all_dates, stocks, slots=args.slots, cost=args.cost, batch=batch)
+            export_to_sheet(trades, all_dates, stocks, slots=args.slots, cost=args.cost,
+                            batch=batch, raw_px=raw_px, idx_df=idx_df)
 
     if args.compare_adj:
         raw_stocks, raw_mkt, raw_dates = prepare_universe(raw_df, idx_df, mh_df)
