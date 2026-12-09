@@ -1,1 +1,11 @@
-{"for_data_date": "2026-12-08", "runs": []}
+{
+ "for_data_date": "2026-12-08",
+ "runs": [
+  {
+   "time": "10:55",
+   "slot": "預警",
+   "results": [],
+   "source": "證交所"
+  }
+ ]
+}
