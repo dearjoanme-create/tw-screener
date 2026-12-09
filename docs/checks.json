@@ -6,6 +6,12 @@
    "slot": "預警",
    "results": [],
    "source": "證交所"
+  },
+  {
+   "time": "13:00",
+   "slot": "確認",
+   "results": [],
+   "source": "證交所"
   }
  ]
 }
